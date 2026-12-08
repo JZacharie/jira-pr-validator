@@ -35,16 +35,16 @@ pub async fn list_prs(
     let custom_token = header_token(&headers).map(str::trim).filter(|s| !s.is_empty());
     let bypass_cache = query.refresh.unwrap_or(0) > 0 || custom_token.is_some();
 
-    if !bypass_cache {
-        if let Some((total_count, prs)) = state.pr_cache.get(&owner).await {
-            return Ok(Json(PullRequestListResponse {
-                total_count,
-                prs,
-                owner,
-                has_server_token: state.config.has_server_token(),
-                cached: true,
-            }));
-        }
+    if !bypass_cache
+        && let Some((total_count, prs)) = state.pr_cache.get(&owner).await
+    {
+        return Ok(Json(PullRequestListResponse {
+            total_count,
+            prs,
+            owner,
+            has_server_token: state.config.has_server_token(),
+            cached: true,
+        }));
     }
 
     let token = state.resolve_token(custom_token);

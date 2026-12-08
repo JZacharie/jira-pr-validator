@@ -30,16 +30,16 @@ pub async fn list_issues(
     let custom_token = header_token(&headers).map(str::trim).filter(|s| !s.is_empty());
     let bypass_cache = query.refresh.unwrap_or(0) > 0 || custom_token.is_some();
 
-    if !bypass_cache {
-        if let Some((total_count, issues)) = state.issue_cache.get(&owner).await {
-            return Ok(Json(IssueListResponse {
-                total_count,
-                issues,
-                owner,
-                has_amaraki_key: state.config.has_amaraki_key(),
-                cached: true,
-            }));
-        }
+    if !bypass_cache
+        && let Some((total_count, issues)) = state.issue_cache.get(&owner).await
+    {
+        return Ok(Json(IssueListResponse {
+            total_count,
+            issues,
+            owner,
+            has_amaraki_key: state.config.has_amaraki_key(),
+            cached: true,
+        }));
     }
 
     let token = state.resolve_token(custom_token);
