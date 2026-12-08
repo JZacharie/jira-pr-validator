@@ -1,0 +1,121 @@
+use std::env;
+use std::net::SocketAddr;
+use std::time::Duration;
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub host: String,
+    pub port: u16,
+    pub base_url: String,
+    pub github_owner: String,
+    pub github_api_base: String,
+    pub github_token: Option<String>,
+    pub amaraki_url: String,
+    pub amaraki_api_key: Option<String>,
+    pub amaraki_auth_user: String,
+    pub amaraki_auth_password: String,
+    pub cache_ttl: Duration,
+    pub http_timeout: Duration,
+    pub log_format: LogFormat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogFormat {
+    Json,
+    Pretty,
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self, String> {
+        let host = env_or("HOST", "0.0.0.0");
+        let port = env::var("PORT")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| v.parse::<u16>().map_err(|e| format!("Invalid PORT '{v}': {e}")))
+            .transpose()?
+            .unwrap_or(8080);
+
+        let cache_ttl_secs = env::var("CACHE_TTL_SECS")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| {
+                v.parse::<u64>()
+                    .map_err(|e| format!("Invalid CACHE_TTL_SECS '{v}': {e}"))
+            })
+            .transpose()?
+            .unwrap_or(20);
+
+        let http_timeout_secs = env::var("HTTP_TIMEOUT_SECS")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| {
+                v.parse::<u64>()
+                    .map_err(|e| format!("Invalid HTTP_TIMEOUT_SECS '{v}': {e}"))
+            })
+            .transpose()?
+            .unwrap_or(15);
+
+        let log_format = match env_or("LOG_FORMAT", "json").to_lowercase().as_str() {
+            "pretty" | "text" => LogFormat::Pretty,
+            _ => LogFormat::Json,
+        };
+
+        Ok(Self {
+            host,
+            port,
+            base_url: trim_trailing_slash(&env_or("BASE_URL", "https://jira-prs.p.zacharie.org")),
+            github_owner: env_or("GITHUB_OWNER", "JZacharie"),
+            github_api_base: trim_trailing_slash(&env_or(
+                "GITHUB_API_BASE",
+                "https://api.github.com",
+            )),
+            github_token: env_opt("GITHUB_TOKEN"),
+            amaraki_url: trim_trailing_slash(&env_or(
+                "AMARAKI_URL",
+                "http://amaraki.amaraki.svc.cluster.local",
+            )),
+            amaraki_api_key: env_opt("AMARAKI_API_KEY"),
+            amaraki_auth_user: env_or("AMARAKI_AUTH_USER", "admin"),
+            amaraki_auth_password: env::var("AMARAKI_AUTH_PASSWORD")
+                .unwrap_or_default()
+                .trim()
+                .to_string(),
+            cache_ttl: Duration::from_secs(cache_ttl_secs),
+            http_timeout: Duration::from_secs(http_timeout_secs),
+            log_format,
+        })
+    }
+
+    pub fn bind_addr(&self) -> Result<SocketAddr, String> {
+        format!("{}:{}", self.host, self.port)
+            .parse()
+            .map_err(|e| format!("Invalid bind address '{}:{}': {e}", self.host, self.port))
+    }
+
+    pub fn has_server_token(&self) -> bool {
+        self.github_token.is_some()
+    }
+
+    pub fn has_amaraki_key(&self) -> bool {
+        self.amaraki_api_key.is_some()
+    }
+}
+
+fn env_or(key: &str, default: &str) -> String {
+    env::var(key)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| default.to_string())
+}
+
+fn env_opt(key: &str) -> Option<String> {
+    env::var(key)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn trim_trailing_slash(s: &str) -> String {
+    s.trim_end_matches('/').to_string()
+}

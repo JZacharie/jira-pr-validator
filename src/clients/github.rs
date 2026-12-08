@@ -1,0 +1,574 @@
+use crate::domain::issue::{
+    IssueComment, IssueDetails, IssueSummary, extract_label_prefix, parse_plan_estimate,
+    priority_rank, status_rank,
+};
+use crate::domain::pr::{
+    Label, PrCheck, PrFile, PrReview, PullRequestDetails, PullRequestSummary, is_bot_login,
+};
+use crate::error::AppError;
+use reqwest::{Client, Method, StatusCode};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use urlencoding::encode;
+
+#[derive(Clone)]
+pub struct GitHubClient {
+    http: Client,
+    api_base: String,
+    default_owner: String,
+}
+
+impl GitHubClient {
+    pub fn new(http: Client, api_base: String, default_owner: String) -> Self {
+        Self {
+            http,
+            api_base,
+            default_owner,
+        }
+    }
+
+    async fn request_json<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        url: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<T, AppError> {
+        let mut req = self
+            .http
+            .request(method, url)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "jira-pr-validator/2.0")
+            .header("X-GitHub-Api-Version", "2022-11-28");
+
+        if let Some(tok) = token.filter(|t| !t.trim().is_empty()) {
+            req = req.bearer_auth(tok);
+        }
+
+        if let Some(payload) = body {
+            req = req.json(&payload);
+        }
+
+        let resp = req.send().await?;
+        let status = resp.status();
+        let text = resp.text().await?;
+
+        if !status.is_success() {
+            let parsed: Option<Value> = serde_json::from_str(&text).ok();
+            let message = parsed
+                .as_ref()
+                .and_then(|v| v.get("message").and_then(Value::as_str))
+                .map(ToString::to_string)
+                .unwrap_or_else(|| format!("GitHub API {}", status.as_u16()));
+            return Err(AppError::Upstream {
+                status,
+                message,
+                details: parsed.or_else(|| Some(json!({ "raw": text }))),
+            });
+        }
+
+        serde_json::from_str(&text).map_err(|e| {
+            AppError::Upstream {
+                status: StatusCode::BAD_GATEWAY,
+                message: format!("Invalid GitHub JSON response: {e}"),
+                details: None,
+            }
+        })
+    }
+
+    pub async fn list_open_prs(
+        &self,
+        token: Option<&str>,
+        owner: &str,
+    ) -> Result<(u64, Vec<PullRequestSummary>), AppError> {
+        let mut items = Vec::new();
+        let mut total_count = 0;
+
+        for page in 1..=3 {
+            let query = format!("is:pr is:open archived:false user:{owner}");
+            let url = format!(
+                "{}/search/issues?q={}&sort=updated&order=desc&per_page=100&page={page}",
+                self.api_base,
+                encode(&query)
+            );
+            let data: GhSearchResponse = self.request_json(Method::GET, &url, token, None).await?;
+            total_count = data.total_count;
+            let batch_len = data.items.len();
+            items.extend(
+                data.items
+                    .into_iter()
+                    .map(|item| item.into_pr_summary(&self.default_owner)),
+            );
+            if items.len() as u64 >= total_count || batch_len < 100 {
+                break;
+            }
+        }
+
+        Ok((total_count, items))
+    }
+
+    pub async fn list_open_issues(
+        &self,
+        token: Option<&str>,
+        owner: &str,
+    ) -> Result<(u64, Vec<IssueSummary>), AppError> {
+        let mut items = Vec::new();
+        let mut total_count = 0;
+
+        for page in 1..=2 {
+            let query = format!("is:issue is:open archived:false user:{owner}");
+            let url = format!(
+                "{}/search/issues?q={}&sort=updated&order=desc&per_page=100&page={page}",
+                self.api_base,
+                encode(&query)
+            );
+            let data: GhSearchResponse = self.request_json(Method::GET, &url, token, None).await?;
+            total_count = data.total_count;
+            let batch_len = data.items.len();
+            items.extend(
+                data.items
+                    .into_iter()
+                    .map(|item| item.into_issue_summary(&self.default_owner)),
+            );
+            if items.len() as u64 >= total_count || batch_len < 100 {
+                break;
+            }
+        }
+
+        items.sort_by(|a, b| {
+            priority_rank(&a.priority)
+                .cmp(&priority_rank(&b.priority))
+                .then_with(|| status_rank(&a.status).cmp(&status_rank(&b.status)))
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+        });
+
+        Ok((total_count, items))
+    }
+
+    pub async fn get_pr_details(
+        &self,
+        token: Option<&str>,
+        owner: &str,
+        repo: &str,
+        number: u64,
+    ) -> Result<PullRequestDetails, AppError> {
+        let base = format!(
+            "{}/repos/{}/{}/pulls/{number}",
+            self.api_base,
+            encode(owner),
+            encode(repo)
+        );
+        let files_url = format!("{base}/files?per_page=30");
+        let reviews_url = format!("{base}/reviews?per_page=30");
+
+        let (pr, files, reviews): (GhPrDetail, Vec<GhPrFile>, Vec<GhPrReview>) = tokio::try_join!(
+            self.request_json(Method::GET, &base, token, None),
+            self.request_json(Method::GET, &files_url, token, None),
+            self.request_json(Method::GET, &reviews_url, token, None),
+        )?;
+
+        let checks = if let Some(sha) = pr.head.as_ref().and_then(|h| h.sha.as_deref()) {
+            let checks_url = format!(
+                "{}/repos/{}/{}/commits/{sha}/check-runs?per_page=30",
+                self.api_base,
+                encode(owner),
+                encode(repo)
+            );
+            match self
+                .request_json::<GhCheckRunsResponse>(Method::GET, &checks_url, token, None)
+                .await
+            {
+                Ok(data) => data
+                    .check_runs
+                    .into_iter()
+                    .map(|c| PrCheck {
+                        name: c.name,
+                        status: c.status,
+                        conclusion: c.conclusion,
+                        url: c.html_url,
+                    })
+                    .collect(),
+                Err(_) => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+
+        Ok(PullRequestDetails {
+            number: pr.number,
+            title: pr.title,
+            body: pr.body.unwrap_or_default(),
+            url: pr.html_url,
+            state: pr.state,
+            draft: pr.draft.unwrap_or(false),
+            mergeable: pr.mergeable,
+            mergeable_state: pr.mergeable_state,
+            head_ref: pr.head.and_then(|h| h.ref_name),
+            base_ref: pr.base.and_then(|b| b.ref_name),
+            additions: pr.additions.unwrap_or(0),
+            deletions: pr.deletions.unwrap_or(0),
+            changed_files: pr.changed_files.unwrap_or(0),
+            commits: pr.commits.unwrap_or(0),
+            author: pr
+                .user
+                .map(|u| u.login)
+                .unwrap_or_else(|| "unknown".to_string()),
+            files: files
+                .into_iter()
+                .map(|f| PrFile {
+                    filename: f.filename,
+                    status: f.status,
+                    additions: f.additions,
+                    deletions: f.deletions,
+                })
+                .collect(),
+            reviews: reviews
+                .into_iter()
+                .map(|r| PrReview {
+                    user: r
+                        .user
+                        .map(|u| u.login)
+                        .unwrap_or_else(|| "unknown".to_string()),
+                    state: r.state,
+                    submitted_at: r.submitted_at,
+                })
+                .collect(),
+            checks,
+        })
+    }
+
+    pub async fn get_issue_details(
+        &self,
+        token: Option<&str>,
+        owner: &str,
+        repo: &str,
+        number: u64,
+    ) -> Result<IssueDetails, AppError> {
+        let base = format!(
+            "{}/repos/{}/{}/issues/{number}",
+            self.api_base,
+            encode(owner),
+            encode(repo)
+        );
+        let comments_url = format!("{base}/comments?per_page=20");
+
+        let (issue, comments): (GhIssueDetail, Vec<GhIssueComment>) = tokio::try_join!(
+            self.request_json(Method::GET, &base, token, None),
+            self.request_json(Method::GET, &comments_url, token, None),
+        )?;
+
+        let parsed_comments: Vec<IssueComment> = comments
+            .into_iter()
+            .map(|c| IssueComment {
+                user: c
+                    .user
+                    .map(|u| u.login)
+                    .unwrap_or_else(|| "unknown".to_string()),
+                body: c.body.unwrap_or_default(),
+                created_at: c.created_at,
+            })
+            .collect();
+
+        let plan_estimate = parse_plan_estimate(&parsed_comments);
+
+        Ok(IssueDetails {
+            number: issue.number,
+            title: issue.title,
+            body: issue.body.unwrap_or_default(),
+            url: issue.html_url,
+            state: issue.state,
+            author: issue
+                .user
+                .map(|u| u.login)
+                .unwrap_or_else(|| "unknown".to_string()),
+            labels: issue
+                .labels
+                .into_iter()
+                .map(|l| Label {
+                    name: l.name,
+                    color: l.color.unwrap_or_else(|| "5E6C84".to_string()),
+                })
+                .collect(),
+            plan_estimate,
+            comments: parsed_comments,
+        })
+    }
+
+    pub async fn approve_pr(
+        &self,
+        token: &str,
+        owner: &str,
+        repo: &str,
+        number: u64,
+        comment: Option<&str>,
+    ) -> Result<Value, AppError> {
+        let url = format!(
+            "{}/repos/{}/{}/pulls/{number}/reviews",
+            self.api_base,
+            encode(owner),
+            encode(repo)
+        );
+        let body = json!({
+            "event": "APPROVE",
+            "body": comment.unwrap_or("Approved via Jira PR Validator (jo3)"),
+        });
+        let result: Value = self
+            .request_json(Method::POST, &url, Some(token), Some(body))
+            .await?;
+        Ok(json!({
+            "ok": true,
+            "reviewId": result.get("id").cloned().unwrap_or(Value::Null),
+            "state": result.get("state").cloned().unwrap_or(Value::Null),
+        }))
+    }
+
+    pub async fn merge_pr(
+        &self,
+        token: &str,
+        owner: &str,
+        repo: &str,
+        number: u64,
+        merge_method: &str,
+    ) -> Result<Value, AppError> {
+        let url = format!(
+            "{}/repos/{}/{}/pulls/{number}/merge",
+            self.api_base,
+            encode(owner),
+            encode(repo)
+        );
+        let body = json!({ "merge_method": merge_method });
+        let result: Value = self
+            .request_json(Method::PUT, &url, Some(token), Some(body))
+            .await?;
+        Ok(json!({
+            "ok": true,
+            "merged": result.get("merged").cloned().unwrap_or(Value::Bool(true)),
+            "message": result.get("message").cloned().unwrap_or(Value::Null),
+            "sha": result.get("sha").cloned().unwrap_or(Value::Null),
+        }))
+    }
+
+    pub async fn close_pr(
+        &self,
+        token: &str,
+        owner: &str,
+        repo: &str,
+        number: u64,
+    ) -> Result<Value, AppError> {
+        let url = format!(
+            "{}/repos/{}/{}/pulls/{number}",
+            self.api_base,
+            encode(owner),
+            encode(repo)
+        );
+        let body = json!({ "state": "closed" });
+        let result: Value = self
+            .request_json(Method::PATCH, &url, Some(token), Some(body))
+            .await?;
+        Ok(json!({
+            "ok": true,
+            "state": result.get("state").cloned().unwrap_or(Value::String("closed".to_string())),
+        }))
+    }
+}
+
+#[derive(Deserialize)]
+struct GhSearchResponse {
+    total_count: u64,
+    #[serde(default)]
+    items: Vec<GhSearchItem>,
+}
+
+#[derive(Deserialize)]
+struct GhUser {
+    login: String,
+    #[serde(default)]
+    avatar_url: String,
+    #[serde(rename = "type")]
+    user_type: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GhLabel {
+    name: String,
+    color: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GhSearchItem {
+    id: u64,
+    number: u64,
+    title: String,
+    html_url: String,
+    #[serde(default)]
+    repository_url: String,
+    user: Option<GhUser>,
+    draft: Option<bool>,
+    #[serde(default)]
+    labels: Vec<GhLabel>,
+    created_at: String,
+    updated_at: String,
+    comments: Option<u64>,
+}
+
+impl GhSearchItem {
+    fn parse_owner_repo(&self, default_owner: &str) -> (String, String) {
+        let mut parts = self.repository_url.rsplit('/');
+        let repo = parts
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("unknown")
+            .to_string();
+        let owner = parts
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(default_owner)
+            .to_string();
+        (owner, repo)
+    }
+
+    fn into_pr_summary(self, default_owner: &str) -> PullRequestSummary {
+        let (owner, repo) = self.parse_owner_repo(default_owner);
+        let (login, avatar, is_bot) = match self.user {
+            Some(u) => {
+                let bot = is_bot_login(&u.login, u.user_type.as_deref());
+                (u.login, u.avatar_url, bot)
+            }
+            None => ("unknown".to_string(), String::new(), false),
+        };
+        let name_with_owner = format!("{owner}/{repo}");
+        PullRequestSummary {
+            id: self.id,
+            number: self.number,
+            title: self.title,
+            url: self.html_url,
+            owner,
+            repo,
+            name_with_owner,
+            author: login,
+            author_avatar: avatar,
+            is_bot,
+            is_draft: self.draft.unwrap_or(false),
+            labels: self
+                .labels
+                .into_iter()
+                .map(|l| Label {
+                    name: l.name,
+                    color: l.color.unwrap_or_else(|| "5E6C84".to_string()),
+                })
+                .collect(),
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            comments: self.comments.unwrap_or(0),
+        }
+    }
+
+    fn into_issue_summary(self, default_owner: &str) -> IssueSummary {
+        let base = self.into_pr_summary(default_owner);
+        let priority = {
+            let p = extract_label_prefix(&base.labels, "priority/");
+            if p.is_empty() { "-".to_string() } else { p }
+        };
+        let status = {
+            let s = extract_label_prefix(&base.labels, "status/");
+            if s.is_empty() { "open".to_string() } else { s }
+        };
+        let issue_type = extract_label_prefix(&base.labels, "type/");
+
+        IssueSummary {
+            id: base.id,
+            number: base.number,
+            title: base.title,
+            url: base.url,
+            owner: base.owner,
+            repo: base.repo,
+            name_with_owner: base.name_with_owner,
+            author: base.author,
+            author_avatar: base.author_avatar,
+            is_bot: base.is_bot,
+            is_draft: base.is_draft,
+            labels: base.labels,
+            created_at: base.created_at,
+            updated_at: base.updated_at,
+            comments: base.comments,
+            priority,
+            status,
+            issue_type,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct GhBranchRef {
+    #[serde(rename = "ref")]
+    ref_name: Option<String>,
+    sha: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GhPrDetail {
+    number: u64,
+    title: String,
+    body: Option<String>,
+    html_url: String,
+    state: String,
+    draft: Option<bool>,
+    mergeable: Option<bool>,
+    mergeable_state: Option<String>,
+    head: Option<GhBranchRef>,
+    base: Option<GhBranchRef>,
+    additions: Option<u64>,
+    deletions: Option<u64>,
+    changed_files: Option<u64>,
+    commits: Option<u64>,
+    user: Option<GhUser>,
+}
+
+#[derive(Deserialize)]
+struct GhPrFile {
+    filename: String,
+    status: String,
+    additions: u64,
+    deletions: u64,
+}
+
+#[derive(Deserialize)]
+struct GhPrReview {
+    user: Option<GhUser>,
+    state: String,
+    submitted_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GhCheckRunsResponse {
+    #[serde(default)]
+    check_runs: Vec<GhCheckRun>,
+}
+
+#[derive(Deserialize)]
+struct GhCheckRun {
+    name: String,
+    status: String,
+    conclusion: Option<String>,
+    html_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GhIssueDetail {
+    number: u64,
+    title: String,
+    body: Option<String>,
+    html_url: String,
+    state: String,
+    user: Option<GhUser>,
+    #[serde(default)]
+    labels: Vec<GhLabel>,
+}
+
+#[derive(Deserialize)]
+struct GhIssueComment {
+    user: Option<GhUser>,
+    body: Option<String>,
+    created_at: String,
+}

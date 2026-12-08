@@ -1,0 +1,170 @@
+import { api } from '../api.js';
+import { state } from '../state.js';
+import { esc, renderLabelPill, timeAgo } from '../utils.js';
+
+const backdrop = () => document.getElementById('drawerBackdrop');
+const metaTop = () => document.getElementById('drawerMetaTop');
+const titleEl = () => document.getElementById('drawerTitle');
+const bodyEl = () => document.getElementById('drawerBody');
+const footerEl = () => document.getElementById('drawerFooter');
+
+export function initDrawer() {
+  document.getElementById('drawerCloseBtn').addEventListener('click', closeDrawer);
+  backdrop().addEventListener('click', (evt) => {
+    if (evt.target === backdrop()) closeDrawer();
+  });
+}
+
+export function closeDrawer() {
+  backdrop().classList.remove('open');
+  backdrop().setAttribute('aria-hidden', 'true');
+}
+
+function openShell(repo, number, loadingLabel) {
+  backdrop().classList.add('open');
+  backdrop().setAttribute('aria-hidden', 'false');
+  metaTop().innerHTML = `<span class="repo-tag">${esc(repo)}</span><span class="item-num">#${number}</span>`;
+  titleEl().textContent = loadingLabel;
+  bodyEl().innerHTML = '<div class="empty-state">Chargement depuis GitHub...</div>';
+  footerEl().innerHTML = '';
+}
+
+export async function openPrDrawer(owner, repo, number, { onAction }) {
+  openShell(repo, number, 'Chargement de la Pull Request...');
+  try {
+    const d = await api.getPr(owner, repo, number);
+    titleEl().textContent = d.title;
+
+    const checksHtml = d.checks.length
+      ? d.checks
+          .map((c) => {
+            const cls =
+              c.conclusion === 'success'
+                ? 'lozenge-ok'
+                : c.conclusion === 'failure'
+                  ? 'lozenge-err'
+                  : 'lozenge-neutral';
+            return `<div class="sub-list-row"><span>${esc(c.name)}</span><span class="lozenge ${cls}">${esc(c.conclusion || c.status)}</span></div>`;
+          })
+          .join('')
+      : '<div class="muted small" style="padding:10px;">Aucun check CI</div>';
+
+    const filesHtml = d.files.length
+      ? d.files
+          .map(
+            (f) =>
+              `<div class="sub-list-row"><span>${esc(f.filename)}</span><span>+${f.additions} / -${f.deletions}</span></div>`,
+          )
+          .join('')
+      : '<div class="muted small" style="padding:10px;">Aucun fichier</div>';
+
+    bodyEl().innerHTML = `
+      <div class="detail-section kv-grid">
+        <div class="kv-box"><span>Branche</span><strong>${esc(d.headRef || '—')} → ${esc(d.baseRef || '—')}</strong></div>
+        <div class="kv-box"><span>Diff</span><strong>+${d.additions} / -${d.deletions} (${d.changedFiles} fich.)</strong></div>
+        <div class="kv-box"><span>Merge</span><strong>${esc(d.mergeableState || 'inconnu')}</strong></div>
+      </div>
+      <div class="detail-section">
+        <h3>Checks CI</h3>
+        <div class="sub-list">${checksHtml}</div>
+      </div>
+      <div class="detail-section">
+        <h3>Description</h3>
+        <div class="pre-box">${esc(d.body || '(Aucune description)')}</div>
+      </div>
+      <div class="detail-section">
+        <h3>Fichiers modifiés (${d.files.length})</h3>
+        <div class="sub-list">${filesHtml}</div>
+      </div>
+    `;
+
+    footerEl().innerHTML = `
+      <div class="meta-inline">
+        <a class="btn" href="${esc(d.url)}" target="_blank" rel="noopener">GitHub ↗</a>
+        <button type="button" class="btn btn-danger" data-drawer-pr-action="close">Fermer</button>
+      </div>
+      <div class="meta-inline">
+        <button type="button" class="btn btn-approve" data-drawer-pr-action="approve">Approuver</button>
+        <button type="button" class="btn btn-primary" data-drawer-pr-action="merge">Valider &amp; Merger</button>
+      </div>
+    `;
+
+    footerEl()
+      .querySelectorAll('[data-drawer-pr-action]')
+      .forEach((btn) => {
+        btn.addEventListener('click', () =>
+          onAction(owner, repo, number, btn.dataset.drawerPrAction, btn),
+        );
+      });
+  } catch (err) {
+    bodyEl().innerHTML = `<div class="empty-state">${esc(err.message)}</div>`;
+  }
+}
+
+export async function openIssueDrawer(owner, repo, number, { onLaunch, onToggleTag }) {
+  openShell(repo, number, "Chargement de l'issue...");
+  try {
+    const d = await api.getIssue(owner, repo, number);
+    titleEl().textContent = d.title;
+
+    const planHtml = d.planEstimate
+      ? `
+      <div class="detail-section kv-grid">
+        <div class="kv-box"><span>Temps estimé</span><strong>${esc(d.planEstimate.time || '—')}</strong></div>
+        <div class="kv-box"><span>Tokens requis</span><strong>${esc(d.planEstimate.tokens || '—')}</strong></div>
+        <div class="kv-box"><span>Quota dispo</span><strong>${esc(d.planEstimate.available || '—')}</strong></div>
+        <div class="kv-box"><span>Capacité</span><strong>${esc(d.planEstimate.capacity || '—')}</strong></div>
+      </div>`
+      : '';
+
+    const commentsHtml = d.comments.length
+      ? d.comments
+          .map(
+            (c) => `
+          <div style="border-bottom:1px solid var(--border);padding:8px 0;">
+            <div class="muted small" style="margin-bottom:4px;"><strong>${esc(c.user)}</strong> • ${timeAgo(c.createdAt)}</div>
+            <div class="pre-box" style="max-height:150px;">${esc(c.body)}</div>
+          </div>`,
+          )
+          .join('')
+      : '<div class="muted small">Aucun commentaire</div>';
+
+    bodyEl().innerHTML = `
+      ${planHtml}
+      <div class="detail-section">
+        <h3>Labels</h3>
+        <div class="meta-inline">
+          ${d.labels.map((l) => renderLabelPill('issues', l, state.issueTags)).join('') || '<span class="muted small">Aucun</span>'}
+        </div>
+      </div>
+      <div class="detail-section">
+        <h3>Description</h3>
+        <div class="pre-box">${esc(d.body || '(Aucune description)')}</div>
+      </div>
+      <div class="detail-section">
+        <h3>Commentaires (${d.comments.length})</h3>
+        <div>${commentsHtml}</div>
+      </div>
+    `;
+
+    bodyEl()
+      .querySelectorAll('[data-tag-name]')
+      .forEach((pill) => {
+        pill.addEventListener('click', (evt) => {
+          evt.stopPropagation();
+          onToggleTag(pill.dataset.tagName);
+        });
+      });
+
+    footerEl().innerHTML = `
+      <a class="btn" href="${esc(d.url)}" target="_blank" rel="noopener">GitHub ↗</a>
+      <button type="button" class="btn btn-primary" id="drawerLaunchBtn">Lancer sur Amaraki (${esc(state.settings.agent)})</button>
+    `;
+
+    document.getElementById('drawerLaunchBtn').addEventListener('click', (evt) => {
+      onLaunch(owner, repo, number, evt.currentTarget);
+    });
+  } catch (err) {
+    bodyEl().innerHTML = `<div class="empty-state">${esc(err.message)}</div>`;
+  }
+}

@@ -1,0 +1,61 @@
+import { state } from './state.js';
+
+function headers() {
+  const h = { 'Content-Type': 'application/json' };
+  if (state.settings.token) {
+    h['x-github-token'] = state.settings.token;
+  }
+  return h;
+}
+
+async function request(url, options = {}) {
+  const resp = await fetch(url, {
+    ...options,
+    headers: { ...headers(), ...(options.headers || {}) },
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data.error || `Erreur API (${resp.status})`);
+  }
+  return data;
+}
+
+export const api = {
+  listPrs(owner, refresh = false) {
+    const qs = new URLSearchParams({ owner });
+    if (refresh) qs.set('refresh', '1');
+    return request(`/api/prs?${qs}`);
+  },
+  getPr(owner, repo, number) {
+    return request(`/api/prs/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}`);
+  },
+  prAction(owner, repo, number, action, body = {}) {
+    return request(
+      `/api/prs/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/${action}`,
+      { method: 'POST', body: JSON.stringify(body) },
+    );
+  },
+  listIssues(owner, refresh = false) {
+    const qs = new URLSearchParams({ owner });
+    if (refresh) qs.set('refresh', '1');
+    return request(`/api/issues?${qs}`);
+  },
+  getIssue(owner, repo, number) {
+    return request(`/api/issues/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}`);
+  },
+  launchIssue(owner, repo, number, { agent, title }) {
+    return request(
+      `/api/issues/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/launch`,
+      { method: 'POST', body: JSON.stringify({ agent, title }) },
+    );
+  },
+  triggerPlan() {
+    return request('/api/amaraki/plan', { method: 'POST', body: '{}' });
+  },
+  createFeature(payload) {
+    return request('/api/amaraki/feature', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+};

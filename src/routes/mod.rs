@@ -1,0 +1,55 @@
+pub mod amaraki;
+pub mod assets;
+pub mod health;
+pub mod issues;
+pub mod jira;
+pub mod prs;
+
+use crate::state::AppState;
+use axum::{
+    Router,
+    http::{HeaderValue, header},
+    routing::{get, post},
+};
+use tower_http::{
+    compression::CompressionLayer,
+    set_header::SetResponseHeaderLayer,
+    trace::TraceLayer,
+};
+
+pub fn build_router(state: AppState) -> Router {
+    let api_router = Router::new()
+        .route("/prs", get(prs::list_prs))
+        .route("/prs/{owner}/{repo}/{number}", get(prs::get_pr))
+        .route("/prs/{owner}/{repo}/{number}/approve", post(prs::approve_pr))
+        .route("/prs/{owner}/{repo}/{number}/merge", post(prs::merge_pr))
+        .route("/prs/{owner}/{repo}/{number}/close", post(prs::close_pr))
+        .route("/issues", get(issues::list_issues))
+        .route("/issues/{owner}/{repo}/{number}", get(issues::get_issue))
+        .route(
+            "/issues/{owner}/{repo}/{number}/launch",
+            post(issues::launch_issue),
+        )
+        .route("/amaraki/plan", post(amaraki::trigger_plan))
+        .route("/amaraki/feature", post(amaraki::create_feature));
+
+    Router::new()
+        .route("/healthz", get(health::healthz))
+        .route("/readyz", get(health::readyz))
+        .route("/atlassian-connect.json", get(jira::descriptor))
+        .route("/", get(assets::index))
+        .route("/index.html", get(assets::index))
+        .route("/assets/{*path}", get(assets::asset))
+        .nest("/api", api_router)
+        .with_state(state)
+        .layer(CompressionLayer::new())
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("strict-origin-when-cross-origin"),
+        ))
+        .layer(TraceLayer::new_for_http())
+}

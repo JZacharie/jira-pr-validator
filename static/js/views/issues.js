@@ -1,0 +1,286 @@
+import { api } from '../api.js';
+import { openIssueDrawer } from '../components/drawer.js';
+import { showToast } from '../components/toast.js';
+import { state } from '../state.js';
+import {
+  collectTagStats,
+  esc,
+  matchesTags,
+  priorityLozenge,
+  renderLabelPill,
+  statusLozenge,
+  timeAgo,
+} from '../utils.js';
+
+const root = () => document.getElementById('view-issues');
+
+export function initIssuesView() {
+  root().innerHTML = `
+    <div class="toolbar">
+      <div class="pill-tabs" id="issueTabs">
+        <button type="button" class="pill-tab active" data-itab="ready">Prêtes (<span id="icReady">0</span>)</button>
+        <button type="button" class="pill-tab" data-itab="all">Toutes (<span id="icAll">0</span>)</button>
+        <button type="button" class="pill-tab" data-itab="p01">P0 / P1 (<span id="icP01">0</span>)</button>
+        <button type="button" class="pill-tab" data-itab="in-progress">En cours (<span id="icProg">0</span>)</button>
+        <button type="button" class="pill-tab" data-itab="blocked">Bloquées (<span id="icBlocked">0</span>)</button>
+      </div>
+      <div class="filter-controls">
+        <input type="search" id="issueSearch" placeholder="Rechercher issue, dépôt, tag..." />
+        <select id="issueRepoFilter"><option value="">Tous les dépôts</option></select>
+        <select id="issueTagFilter"><option value="">Tag...</option></select>
+        <button type="button" id="planPoBtn" class="btn btn-approve">Planifier (PO)</button>
+      </div>
+    </div>
+
+    <div id="issueTagBar" class="tag-bar"></div>
+
+    <div id="issueList" class="card">
+      <div class="empty-state">Chargement des issues...</div>
+    </div>
+  `;
+
+  document.getElementById('issueTabs').addEventListener('click', (evt) => {
+    const btn = evt.target.closest('[data-itab]');
+    if (!btn) return;
+    state.issueTab = btn.dataset.itab;
+    document.querySelectorAll('#issueTabs .pill-tab').forEach((t) => {
+      t.classList.toggle('active', t.dataset.itab === state.issueTab);
+    });
+    renderIssues();
+  });
+
+  document.getElementById('issueSearch').addEventListener('input', (evt) => {
+    state.issueSearch = evt.target.value;
+    renderIssues();
+  });
+
+  document.getElementById('issueRepoFilter').addEventListener('change', (evt) => {
+    state.issueRepo = evt.target.value;
+    renderIssues();
+  });
+
+  document.getElementById('issueTagFilter').addEventListener('change', (evt) => {
+    const val = evt.target.value;
+    evt.target.value = '';
+    if (val) toggleIssueTag(val);
+  });
+
+  document.getElementById('planPoBtn').addEventListener('click', triggerPlan);
+
+  document.getElementById('issueList').addEventListener('click', (evt) => {
+    const tagPill = evt.target.closest('[data-tag-name]');
+    if (tagPill) {
+      evt.stopPropagation();
+      toggleIssueTag(tagPill.dataset.tagName);
+      return;
+    }
+
+    const launchBtn = evt.target.closest('[data-launch-issue]');
+    if (launchBtn) {
+      evt.stopPropagation();
+      const { owner, repo, number } = launchBtn.dataset;
+      launchIssue(owner, repo, Number(number), launchBtn);
+      return;
+    }
+
+    const rowMain = evt.target.closest('[data-open-issue]');
+    if (rowMain) {
+      const { owner, repo, number } = rowMain.dataset;
+      openIssueDrawer(owner, repo, Number(number), {
+        onLaunch: launchIssue,
+        onToggleTag: toggleIssueTag,
+      });
+    }
+  });
+}
+
+export async function loadIssues(refresh = false) {
+  try {
+    const data = await api.listIssues(state.settings.owner, refresh);
+    state.issues = data.issues || [];
+    syncIssueControls();
+    renderIssues();
+  } catch (err) {
+    document.getElementById('issueList').innerHTML = `<div class="empty-state">Erreur : ${esc(err.message)}</div>`;
+    showToast(err.message, 'error');
+  }
+}
+
+function toggleIssueTag(tag) {
+  if (state.issueTags.has(tag)) state.issueTags.delete(tag);
+  else state.issueTags.add(tag);
+  syncTagSelect();
+  renderTagBar();
+  renderIssues();
+}
+
+function syncIssueControls() {
+  document.getElementById('navIssueCount').textContent = state.issues.length;
+  document.getElementById('icAll').textContent = state.issues.length;
+  document.getElementById('icReady').textContent = state.issues.filter((i) => i.status === 'ready').length;
+  document.getElementById('icP01').textContent = state.issues.filter(
+    (i) => i.priority === 'P0' || i.priority === 'P1',
+  ).length;
+  document.getElementById('icProg').textContent = state.issues.filter(
+    (i) => i.status === 'in-progress',
+  ).length;
+  document.getElementById('icBlocked').textContent = state.issues.filter(
+    (i) => i.status === 'blocked',
+  ).length;
+
+  const repoSel = document.getElementById('issueRepoFilter');
+  const repos = [...new Set(state.issues.map((i) => i.repo))].sort((a, b) => a.localeCompare(b));
+  repoSel.innerHTML =
+    `<option value="">Tous les dépôts (${repos.length})</option>` +
+    repos.map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join('');
+  if (repos.includes(state.issueRepo)) repoSel.value = state.issueRepo;
+  else state.issueRepo = '';
+
+  syncTagSelect();
+  renderTagBar();
+}
+
+function syncTagSelect() {
+  const sel = document.getElementById('issueTagFilter');
+  const { tags, untagged } = collectTagStats(state.issues);
+  let html = `<option value="">Tag (${tags.length})...</option>`;
+  if (untagged > 0) {
+    const mark = state.issueTags.has('__none__') ? '✓ ' : '';
+    html += `<option value="__none__">${mark}Sans tag (${untagged})</option>`;
+  }
+  html += tags
+    .map((t) => {
+      const mark = state.issueTags.has(t.name) ? '✓ ' : '';
+      return `<option value="${esc(t.name)}">${mark}${esc(t.name)} (${t.count})</option>`;
+    })
+    .join('');
+  sel.innerHTML = html;
+  sel.value = '';
+}
+
+function renderTagBar() {
+  const bar = document.getElementById('issueTagBar');
+  if (!state.issueTags.size) {
+    bar.classList.remove('visible');
+    bar.innerHTML = '';
+    return;
+  }
+  const { map } = collectTagStats(state.issues);
+  const chips = [...state.issueTags]
+    .map((tag) => {
+      const label = tag === '__none__' ? 'Sans tag' : tag;
+      const color = tag === '__none__' ? '5E6C84' : map.get(tag)?.color || '0052CC';
+      return `<span class="tag-chip"><span class="tag-dot" style="background:#${esc(color)}"></span>${esc(label)}<button type="button" data-remove-tag="${esc(tag)}">×</button></span>`;
+    })
+    .join('');
+
+  const modeBtn =
+    state.issueTags.size >= 2
+      ? `<button type="button" class="btn btn-sm" id="issueTagModeBtn">Mode : ${state.issueTagMode === 'AND' ? 'ET' : 'OU'}</button>`
+      : '';
+
+  bar.innerHTML = `<span class="muted"><strong>Tags :</strong></span>${chips}${modeBtn}<button type="button" class="btn btn-sm" id="issueClearTagsBtn">Effacer</button>`;
+  bar.classList.add('visible');
+
+  bar.querySelectorAll('[data-remove-tag]').forEach((btn) => {
+    btn.addEventListener('click', () => toggleIssueTag(btn.dataset.removeTag));
+  });
+  bar.querySelector('#issueTagModeBtn')?.addEventListener('click', () => {
+    state.issueTagMode = state.issueTagMode === 'AND' ? 'OR' : 'AND';
+    renderTagBar();
+    renderIssues();
+  });
+  bar.querySelector('#issueClearTagsBtn')?.addEventListener('click', () => {
+    state.issueTags.clear();
+    syncTagSelect();
+    renderTagBar();
+    renderIssues();
+  });
+}
+
+export function renderIssues() {
+  const q = state.issueSearch.trim().toLowerCase();
+  const list = state.issues.filter((i) => {
+    if (state.issueTab === 'ready' && i.status !== 'ready') return false;
+    if (state.issueTab === 'p01' && i.priority !== 'P0' && i.priority !== 'P1') return false;
+    if (state.issueTab === 'in-progress' && i.status !== 'in-progress') return false;
+    if (state.issueTab === 'blocked' && i.status !== 'blocked') return false;
+    if (state.issueRepo && i.repo !== state.issueRepo) return false;
+    if (!matchesTags(i, state.issueTags, state.issueTagMode)) return false;
+    if (q) {
+      const tags = (i.labels || []).map((l) => l.name).join(' ');
+      const hay = `${i.repo} #${i.number} ${i.title} ${i.priority} ${i.status} ${tags}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const container = document.getElementById('issueList');
+  if (!list.length) {
+    container.innerHTML = '<div class="empty-state">Aucune issue correspondante dans ce filtre.</div>';
+    return;
+  }
+
+  container.innerHTML = list
+    .map(
+      (i) => `
+      <div class="row row-no-check">
+        <div>${priorityLozenge(i.priority)}</div>
+        <div class="row-main" data-open-issue="1" data-owner="${esc(i.owner)}" data-repo="${esc(i.repo)}" data-number="${i.number}">
+          <div class="row-title-line">
+            <span class="repo-tag">${esc(i.repo)}</span>
+            <span class="item-num">#${i.number}</span>
+            <span class="row-title">${esc(i.title)}</span>
+            ${statusLozenge(i.status)}
+            ${i.issueType ? `<span class="lozenge lozenge-neutral">${esc(i.issueType)}</span>` : ''}
+          </div>
+          <div class="row-meta">
+            <span>${timeAgo(i.updatedAt)}</span>
+            <span>•</span>
+            <span>${i.comments} comm.</span>
+            ${(i.labels || []).map((l) => renderLabelPill('issues', l, state.issueTags)).join('')}
+          </div>
+        </div>
+        <div class="row-actions">
+          <a class="btn btn-sm btn-ghost" href="${esc(i.url)}" target="_blank" rel="noopener">GitHub ↗</a>
+          <button type="button" class="btn btn-sm btn-primary" data-launch-issue="1" data-owner="${esc(i.owner)}" data-repo="${esc(i.repo)}" data-number="${i.number}">Lancer 🚀</button>
+        </div>
+      </div>`,
+    )
+    .join('');
+}
+
+async function launchIssue(owner, repo, number, btnEl) {
+  const issue = state.issues.find(
+    (i) => i.owner === owner && i.repo === repo && i.number === number,
+  );
+  const agent = state.settings.agent || 'agent-issue-delivery';
+  if (btnEl) btnEl.disabled = true;
+  try {
+    const data = await api.launchIssue(owner, repo, number, {
+      agent,
+      title: issue?.title || '',
+    });
+    showToast(`Lancé sur ${data.agent_selected || agent} (job ${data.job_id || 'ok'})`, 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    if (btnEl) btnEl.disabled = false;
+  }
+}
+
+async function triggerPlan(evt) {
+  const btn = evt.currentTarget;
+  btn.disabled = true;
+  try {
+    const data = await api.triggerPlan();
+    showToast(
+      `Planification PO lancée (${data.agent_selected || 'agent-product-owner'}, job ${data.job_id || 'ok'})`,
+      'success',
+    );
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
