@@ -106,6 +106,16 @@ export async function loadAgents(showFeedback = false) {
   }
 }
 
+function fmtElapsed(secs) {
+  const s = Math.max(0, Math.floor(Number(secs) || 0));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  if (m < 60) return `${m}m ${rem}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${m % 60}m`;
+}
+
 function renderAgents() {
   const list = document.getElementById('agentsList');
   if (!list) return;
@@ -130,13 +140,17 @@ function renderAgents() {
       const jobId = job.job_id || job.id || '';
       const agentName = job.agent_name || job.agent || 'amaraki-agent';
       const status = job.status || 'running';
-      const repo = job.repo || '';
-      const issueNum = job.issue_number;
-      const issueTitle = job.issue_title || job.title || '';
-      const issueUrl = job.issue_url || '';
+      const issue = job.issue && typeof job.issue === 'object' ? job.issue : {};
+      const repo = issue.repo || job.repo || '';
+      const issueNum = issue.number ?? job.issue_number;
+      const issueTitle = issue.title || job.issue_title || job.title || '';
+      const issueUrl = issue.url || job.issue_url || '';
       const startedAt = job.started_at || job.created_at;
+      const elapsed = job.elapsed_secs !== undefined ? fmtElapsed(job.elapsed_secs) : '';
+      const model = job.model || '';
+      const tu = job.token_usage && typeof job.token_usage === 'object' ? job.token_usage : {};
 
-      const realTokens = Number(job.tokens_used || job.total_tokens || 0);
+      const realTokens = Number(tu.total_tokens ?? job.tokens_used ?? job.total_tokens ?? 0);
       const plannedNum = parseTokenCount(job.planned_tokens);
       const pct = plannedNum > 0 ? Math.min(100, Math.round((realTokens / plannedNum) * 100)) : 0;
       const barCls = pct >= 90 ? 'err' : pct >= 70 ? 'warn' : 'ok';
@@ -151,6 +165,7 @@ function renderAgents() {
             <span class="lozenge lozenge-ok">${esc(status)}</span>
             ${repo ? `<span class="repo-tag">${esc(repo)}</span>` : ''}
             ${issueNum ? `<span class="item-num">#${esc(issueNum)}</span>` : ''}
+            ${model ? `<span class="lozenge lozenge-neutral">${esc(model)}</span>` : ''}
             <span class="muted small"><code>${esc(jobId)}</code></span>
           </div>
           ${
@@ -160,12 +175,15 @@ function renderAgents() {
                     ? `<a class="row-title" href="${esc(issueUrl)}" target="_blank" rel="noopener">${esc(issueTitle)} ↗</a>`
                     : esc(issueTitle)
                 }</div>`
-              : ''
+              : issueUrl
+                ? `<div style="margin:6px 0;"><a class="row-title" href="${esc(issueUrl)}" target="_blank" rel="noopener">${esc(issueUrl)} ↗</a></div>`
+                : ''
           }
           ${job.current_step ? `<div class="muted small">⚡ ${esc(job.current_step)}</div>` : ''}
           <div class="row-meta" style="margin-top:6px;">
-            ${startedAt ? `<span>Démarré ${timeAgo(startedAt)}</span>` : ''}
-            ${job.planned_time ? `<span>⏱️ Estimé : ${esc(job.planned_time)}</span>` : ''}
+            ${elapsed ? `<span>⏱️ Durée : <strong>${esc(elapsed)}</strong></span>` : startedAt ? `<span>Démarré ${timeAgo(startedAt)}</span>` : ''}
+            ${job.channel ? `<span>📡 ${esc(job.channel)}</span>` : ''}
+            ${job.planned_time ? `<span>Estimé : ${esc(job.planned_time)}</span>` : ''}
             ${
               realTokens > 0 || plannedNum > 0
                 ? `<span>🪙 Tokens : <strong>${fmtTokens(realTokens)}</strong>${plannedNum > 0 ? ` / ${fmtTokens(plannedNum)} (${pct}%)` : ''}</span>`

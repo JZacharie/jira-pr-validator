@@ -139,7 +139,7 @@ impl AmarakiClient {
 
     pub async fn get_avatar(&self, name: &str) -> Option<(String, Vec<u8>)> {
         let url = format!(
-            "{}/api/agents/avatars/{}",
+            "{}/agents/avatars/{}",
             self.base_url,
             urlencoding::encode(name)
         );
