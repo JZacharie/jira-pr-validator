@@ -12,6 +12,62 @@ function fmtNum(n) {
   return String(n);
 }
 
+function fmtReset(iso) {
+  if (!iso) return '';
+  const diffMs = new Date(iso).getTime() - Date.now();
+  if (!Number.isFinite(diffMs)) return '';
+  if (diffMs <= 0) return 'imminent';
+  const totalMin = Math.floor(diffMs / 60000);
+  const days = Math.floor(totalMin / 1440);
+  const hours = Math.floor((totalMin % 1440) / 60);
+  const mins = totalMin % 60;
+  if (days > 0) return `dans ${days}j ${hours}h`;
+  if (hours > 0) return `dans ${hours}h ${mins}m`;
+  return `dans ${mins}m`;
+}
+
+function pctColorClass(remainingPct) {
+  if (remainingPct <= 15) return 'err';
+  if (remainingPct <= 45) return 'warn';
+  return 'ok';
+}
+
+function pctStrokeColor(remainingPct) {
+  if (remainingPct <= 15) return 'var(--red)';
+  if (remainingPct <= 45) return 'var(--amber)';
+  return 'var(--green)';
+}
+
+function renderDonut(remainingPct) {
+  const pct = Math.max(0, Math.min(100, Number(remainingPct) || 0));
+  const r = 22;
+  const c = 2 * Math.PI * r;
+  const offset = c * (1 - pct / 100);
+  const stroke = pctStrokeColor(pct);
+  return `
+    <div class="quota-donut" title="${pct.toFixed(1)}% restant">
+      <svg width="56" height="56" viewBox="0 0 56 56">
+        <circle cx="28" cy="28" r="${r}" fill="none" stroke="var(--border)" stroke-width="5" />
+        <circle cx="28" cy="28" r="${r}" fill="none" stroke="${stroke}" stroke-width="5"
+          stroke-linecap="round" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"
+          transform="rotate(-90 28 28)" />
+      </svg>
+      <span class="quota-donut-label">${Math.round(pct)}%</span>
+    </div>
+  `;
+}
+
+function statusBadge(statusRaw) {
+  const s = String(statusRaw || 'OK').toUpperCase();
+  const cls =
+    s === 'SATURATED' || s === 'EXHAUSTED' || s === 'ERROR'
+      ? 'lozenge-err'
+      : s === 'WARNING' || s === 'DEGRADED' || s === 'LOW'
+        ? 'lozenge-warn'
+        : 'lozenge-ok';
+  return `<span class="lozenge ${cls}">${esc(s)}</span>`;
+}
+
 export function initQuotaView() {
   root().innerHTML = `
     <div class="toolbar">
@@ -62,25 +118,32 @@ function renderQuota() {
   const accounts = Array.isArray(q.accounts) ? q.accounts : [];
   const limits = q.limits || {};
   const total429 = accounts.reduce((acc, a) => acc + Number(a.recent_429_errors || 0), 0);
-  const activeCount = accounts.filter((a) => !a.exhausted && a.status !== 'exhausted').length;
+  const okCount = accounts.filter(
+    (a) => !['SATURATED', 'EXHAUSTED', 'ERROR'].includes(String(a.status || '').toUpperCase()),
+  ).length;
+  const totalUsed5h = accounts.reduce((acc, a) => acc + Number(a.used_tokens_5h ?? a.window_5h?.used_tokens ?? 0), 0);
+  const totalUsed24h = accounts.reduce((acc, a) => acc + Number(a.used_tokens_24h ?? a.window_24h?.used_tokens ?? 0), 0);
+  const avgRemaining = accounts.length
+    ? accounts.reduce((acc, a) => acc + Number(a.google_quota?.remaining_percent ?? (100 - Number(a.usage_percent || 0))), 0) / accounts.length
+    : 0;
 
   const kpiHtml = `
     <div class="kpi-grid">
       <div class="kpi-card">
         <span class="kpi-label">Comptes disponibles</span>
-        <span class="kpi-value">${activeCount} / ${accounts.length}</span>
+        <span class="kpi-value">${okCount} / ${accounts.length}</span>
       </div>
       <div class="kpi-card">
-        <span class="kpi-label">Limite fenêtre 5h</span>
-        <span class="kpi-value">${fmtNum(limits.quota_5h_tokens)}</span>
+        <span class="kpi-label">Quota Google moyen</span>
+        <span class="kpi-value" style="color:${pctStrokeColor(avgRemaining)}">${avgRemaining.toFixed(1)}%</span>
       </div>
       <div class="kpi-card">
-        <span class="kpi-label">Limite fenêtre 24h</span>
-        <span class="kpi-value">${fmtNum(limits.quota_24h_tokens)}</span>
+        <span class="kpi-label">Conso 5h / Fenêtre</span>
+        <span class="kpi-value">${fmtNum(totalUsed5h)} <span class="muted small">/ ${fmtNum(limits.quota_5h_tokens)}</span></span>
       </div>
       <div class="kpi-card">
-        <span class="kpi-label">Erreurs 429 récentes</span>
-        <span class="kpi-value" style="color:${total429 > 0 ? 'var(--red)' : 'var(--green)'}">${total429}</span>
+        <span class="kpi-label">Conso 24h / Erreurs 429</span>
+        <span class="kpi-value">${fmtNum(totalUsed24h)} <span class="muted small">(${total429} err.)</span></span>
       </div>
     </div>
   `;
@@ -90,49 +153,100 @@ function renderQuota() {
     return;
   }
 
+  // Fleet overview bar chart
+  const fleetBarsHtml = `
+    <div class="card card-padded" style="margin-bottom:14px;">
+      <div class="row-title-line" style="justify-content:space-between;margin-bottom:10px;">
+        <strong style="font-size:13px;">Vue graphique globale par compte (% quota restant)</strong>
+        <span class="muted small">Vert &gt; 45% • Orange 15–45% • Rouge &lt; 15%</span>
+      </div>
+      <div class="fleet-bars">
+        ${accounts
+          .map((acc) => {
+            const email = acc.email || acc.name || acc.account || 'compte';
+            const shortEmail = email.split('@')[0];
+            const rem = Number(acc.google_quota?.remaining_percent ?? (100 - Number(acc.usage_percent || 0)));
+            const pct = Math.max(0, Math.min(100, rem));
+            const cls = pctColorClass(pct);
+            return `
+              <div class="fleet-bar-row">
+                <span class="fleet-bar-label" title="${esc(email)}">${esc(shortEmail)}</span>
+                <div class="progress-track" style="margin:0;">
+                  <div class="progress-fill ${cls}" style="width:${pct.toFixed(1)}%"></div>
+                </div>
+                <span class="fleet-bar-val">${pct.toFixed(0)}%</span>
+              </div>`;
+          })
+          .join('')}
+      </div>
+    </div>
+  `;
+
   const cardsHtml = accounts
     .map((acc) => {
-      const name = acc.name || acc.account || acc.email || 'compte';
-      const pctRaw = acc.remaining_pct ?? acc.quota_remaining_pct ?? acc.pct_remaining;
-      const pct = typeof pctRaw === 'number' ? Math.max(0, Math.min(100, Math.round(pctRaw))) : null;
-      const barCls = pct === null ? '' : pct <= 15 ? 'err' : pct <= 40 ? 'warn' : 'ok';
-      const resetAt = acc.reset_at || acc.next_reset || acc.resets_in || '';
-      const models = Array.isArray(acc.models) ? acc.models : [];
+      const email = acc.email || acc.name || acc.account || 'compte';
+      const role = acc.role || '';
+      const gq = acc.google_quota || {};
+      const remPct = Number(gq.remaining_percent ?? (100 - Number(acc.usage_percent || 0)));
+      const groups = Array.isArray(gq.groups) ? gq.groups : [];
+      const w5 = acc.window_5h || {};
+      const w24 = acc.window_24h || {};
+      const pct5 = Number(acc.usage_percent_5h ?? w5.usage_percent ?? 0);
+      const pct24 = Number(acc.usage_percent_24h ?? w24.usage_percent ?? 0);
+
+      const groupsHtml = groups
+        .map((g) => {
+          const gRem = Math.max(0, Math.min(100, Number(g.remaining_percent ?? 0)));
+          const gCls = pctColorClass(gRem);
+          const resetLabel = fmtReset(g.reset_time);
+          return `
+            <div class="quota-group-row">
+              <div class="meta-inline" style="justify-content:space-between;">
+                <span class="small" style="font-weight:600;">${esc(g.name)}</span>
+                <span class="small"><strong>${gRem.toFixed(1)}%</strong>${resetLabel ? ` <span class="muted">(${esc(resetLabel)})</span>` : ''}</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill ${gCls}" style="width:${gRem.toFixed(1)}%"></div></div>
+            </div>`;
+        })
+        .join('');
 
       return `
       <div class="quota-card">
-        <div class="row-title-line" style="justify-content:space-between;">
-          <strong>${esc(name)}</strong>
-          <span class="lozenge ${acc.exhausted ? 'lozenge-err' : 'lozenge-ok'}">${acc.exhausted ? 'Épuisé' : esc(acc.status || 'Actif')}</span>
+        <div class="quota-card-head">
+          <div style="min-width:0;">
+            <div class="row-title-line">
+              <strong style="word-break:break-all;">${esc(email)}</strong>
+            </div>
+            <div class="meta-inline" style="margin-top:4px;">
+              ${statusBadge(acc.status)}
+              ${role ? `<span class="lozenge lozenge-neutral">${esc(role)}</span>` : ''}
+              ${acc.recent_429_errors ? `<span class="lozenge lozenge-err">429: ${acc.recent_429_errors}</span>` : ''}
+            </div>
+          </div>
+          ${renderDonut(remPct)}
         </div>
-        ${
-          pct !== null
-            ? `<div>
-                <div class="meta-inline" style="justify-content:space-between;">
-                  <span class="muted small">Quota restant</span>
-                  <strong>${pct}%</strong>
-                </div>
-                <div class="progress-track"><div class="progress-fill ${barCls}" style="width:${pct}%"></div></div>
-              </div>`
-            : ''
-        }
-        <div class="row-meta">
-          ${acc.tokens_5h !== undefined ? `<span>5h : <strong>${fmtNum(acc.tokens_5h)}</strong></span>` : ''}
-          ${acc.tokens_24h !== undefined ? `<span>24h : <strong>${fmtNum(acc.tokens_24h)}</strong></span>` : ''}
-          ${acc.recent_429_errors ? `<span style="color:var(--red);">429 : ${acc.recent_429_errors}</span>` : ''}
-          ${resetAt ? `<span>🔄 Reset : ${esc(resetAt)}</span>` : ''}
+
+        ${groupsHtml ? `<div class="quota-groups">${groupsHtml}</div>` : ''}
+
+        <div class="quota-windows">
+          <div>
+            <div class="meta-inline" style="justify-content:space-between;">
+              <span class="muted small">Fenêtre 5h (${w5.calls ?? 0} appels)</span>
+              <span class="small">${fmtNum(w5.used_tokens ?? acc.used_tokens_5h ?? 0)} / ${fmtNum(w5.quota_tokens ?? limits.quota_5h_tokens ?? 0)}</span>
+            </div>
+            <div class="progress-track"><div class="progress-fill ${pctColorClass(100 - pct5)}" style="width:${Math.min(100, pct5).toFixed(1)}%"></div></div>
+          </div>
+          <div>
+            <div class="meta-inline" style="justify-content:space-between;">
+              <span class="muted small">Fenêtre 24h (${w24.calls ?? 0} appels)</span>
+              <span class="small">${fmtNum(w24.used_tokens ?? acc.used_tokens_24h ?? 0)} / ${fmtNum(w24.quota_tokens ?? limits.quota_24h_tokens ?? 0)}</span>
+            </div>
+            <div class="progress-track"><div class="progress-fill ${pctColorClass(100 - pct24)}" style="width:${Math.min(100, pct24).toFixed(1)}%"></div></div>
+          </div>
         </div>
-        ${
-          models.length
-            ? `<div class="meta-inline">${models
-                .slice(0, 6)
-                .map((m) => `<span class="lozenge lozenge-neutral">${esc(m.model || m.name)}: ${m.remaining_pct ?? m.pct ?? '?'}%</span>`)
-                .join('')}</div>`
-            : ''
-        }
       </div>`;
     })
     .join('');
 
-  el.innerHTML = `${kpiHtml}<div class="quota-grid">${cardsHtml}</div>`;
+  el.innerHTML = `${kpiHtml}${fleetBarsHtml}<div class="quota-grid">${cardsHtml}</div>`;
 }
