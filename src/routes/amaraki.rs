@@ -77,8 +77,8 @@ pub async fn trigger_report(State(state): State<AppState>) -> Result<Json<Value>
     let result = state
         .amaraki
         .trigger(AmarakiTriggerPayload {
-            agent: "agent-product-owner".to_string(),
-            instruction: "Génère le rapport de suivi journalier (daily digest) pour l'écosystème JZacharie (PRs mergées, commits, évolutions de modules, sécurité/contraintes) en français et en anglais, puis publie-le sur https://jira-prs.p.zacharie.org/api/reports/daily (POST avec Bearer AMARAKI_API_KEY) et résume-le sur Slack #ai.".to_string(),
+            agent: "agent-daily-digest".to_string(),
+            instruction: "Génère le rapport de suivi journalier (daily digest) pour l'écosystème JZacharie (commits, PRs, issues) en français et en anglais, archive-le dans wiki/reports/daily/YYYY-MM-DD.md, publie-le sur Slack #ai et pousse le JSON structuré vers http://jira-pr-validator.jira-pr-validator.svc.cluster.local/api/reports/daily (POST avec Authorization: Bearer $AMARAKI_API_KEY).".to_string(),
             context: json!({
                 "source": "jira-pr-validator",
                 "action": "daily_report",
