@@ -73,16 +73,6 @@ pub async fn running_agents(State(state): State<AppState>) -> Result<Json<Value>
                     .or_insert_with(|| Value::String(issue.title.clone()));
                 obj.entry("issue_url")
                     .or_insert_with(|| Value::String(issue.url.clone()));
-                if let Some(ref plan) = issue.plan_estimate {
-                    if let Some(ref tokens) = plan.tokens {
-                        obj.entry("planned_tokens")
-                            .or_insert_with(|| Value::String(tokens.clone()));
-                    }
-                    if let Some(ref time) = plan.time {
-                        obj.entry("planned_time")
-                            .or_insert_with(|| Value::String(time.clone()));
-                    }
-                }
             }
         }
     }
