@@ -503,7 +503,7 @@ textarea {
   position: fixed;
   bottom: 20px;
   right: 20px;
-  background: var(--text);
+  background: #172b4d;
   color: #fff;
   padding: 10px 16px;
   border-radius: var(--radius);
@@ -512,6 +512,16 @@ textarea {
   display: none;
   max-width: 400px;
   font-size: 13px;
+}
+
+[data-theme="dark"] .toast {
+  background: #21262d;
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+}
+
+.row-title {
+  word-break: break-word;
 }
 
 .toast.show { display: block; }

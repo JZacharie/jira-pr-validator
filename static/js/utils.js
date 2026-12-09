@@ -64,7 +64,7 @@ export function matchesTags(item, selected, matchMode) {
 export function renderLabelPill(mode, label, selectedSet) {
   const active = selectedSet.has(label.name) ? ' active' : '';
   const color = label.color || '5E6C84';
-  return `<span class="lozenge label-pill${active}" data-tag-mode="${esc(mode)}" data-tag-name="${esc(label.name)}" title="Filtrer sur « ${esc(label.name)} »" style="background:#${esc(color)}22;color:#172B4D;">${esc(label.name)}</span>`;
+  return `<span class="lozenge label-pill${active}" data-tag-mode="${esc(mode)}" data-tag-name="${esc(label.name)}" title="Filtrer sur « ${esc(label.name)} »" style="background:#${esc(color)}22;color:var(--text);border:1px solid #${esc(color)}55;">${esc(label.name)}</span>`;
 }
 
 export function priorityLozenge(priority) {
