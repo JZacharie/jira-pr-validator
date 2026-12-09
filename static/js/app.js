@@ -1,6 +1,6 @@
 import { closeDrawer, initDrawer } from './components/drawer.js';
 import { closeAllModals, initModals } from './components/modals.js';
-import { state } from './state.js';
+import { VALID_VIEWS, resolveInitialView, state } from './state.js';
 import { initAgentsView, loadAgents, startAgentsPolling } from './views/agents.js';
 import { initFeatureView, refreshFeatureView } from './views/feature.js';
 import { initIssuesView, loadIssues } from './views/issues.js';
@@ -27,25 +27,30 @@ function cycleTheme() {
   applyTheme(next);
 }
 
-function switchView(view) {
-  state.view = view;
+function switchView(view, { updateHash = true } = {}) {
+  const target = VALID_VIEWS.includes(view) ? view : 'prs';
+  state.view = target;
+  localStorage.setItem('active_view', target);
+  if (updateHash && window.location.hash !== `#${target}`) {
+    history.replaceState(null, '', `#${target}`);
+  }
   document.querySelectorAll('.nav-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.view === view);
+    btn.classList.toggle('active', btn.dataset.view === target);
   });
   document.querySelectorAll('.view').forEach((sec) => {
-    sec.classList.toggle('active', sec.id === `view-${view}`);
+    sec.classList.toggle('active', sec.id === `view-${target}`);
   });
-  if (view === 'issues' && !state.issues.length) {
+  if (target === 'issues' && !state.issues.length) {
     loadIssues(false);
-  } else if (view === 'agents') {
+  } else if (target === 'agents') {
     loadAgents(false);
-  } else if (view === 'pipelines' && !state.pipelines.length) {
+  } else if (target === 'pipelines' && !state.pipelines.length) {
     loadPipelines(false);
-  } else if (view === 'quota' && !state.quota) {
+  } else if (target === 'quota' && !state.quota) {
     loadQuota(false);
-  } else if (view === 'reports' && !state.reportData) {
+  } else if (target === 'reports' && !state.reportData) {
     loadReports(state.reportDate);
-  } else if (view === 'feature') {
+  } else if (target === 'feature') {
     refreshFeatureView();
   }
 }
@@ -145,6 +150,14 @@ function bootstrap() {
     }
   });
 
+  window.addEventListener('hashchange', () => {
+    const hash = window.location.hash.replace(/^#/, '').trim();
+    if (VALID_VIEWS.includes(hash) && hash !== state.view) {
+      switchView(hash, { updateHash: false });
+    }
+  });
+
+  switchView(resolveInitialView(), { updateHash: true });
   loadPrs(false);
   loadIssues(false);
   loadAgents(false);

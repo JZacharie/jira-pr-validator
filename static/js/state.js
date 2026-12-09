@@ -1,5 +1,15 @@
+export const VALID_VIEWS = ['prs', 'issues', 'agents', 'pipelines', 'quota', 'reports', 'feature'];
+
+export function resolveInitialView() {
+  const hash = window.location.hash.replace(/^#/, '').trim();
+  if (VALID_VIEWS.includes(hash)) return hash;
+  const saved = localStorage.getItem('active_view');
+  if (saved && VALID_VIEWS.includes(saved)) return saved;
+  return 'prs';
+}
+
 export const state = {
-  view: 'prs',
+  view: resolveInitialView(),
   prs: [],
   issues: [],
   agents: [],
@@ -10,7 +20,7 @@ export const state = {
   reportDate: '',
   reportLang: localStorage.getItem('report_lang') || 'fr',
   theme: localStorage.getItem('theme_pref') || 'auto',
-  prTab: 'all',
+  prTab: localStorage.getItem('pr_tab') || 'all',
   prSearch: '',
   prRepo: '',
   prSort: 'updated',
@@ -18,13 +28,13 @@ export const state = {
   prTagMode: 'AND',
   selectedPrs: new Set(),
 
-  issueTab: 'ready',
+  issueTab: localStorage.getItem('issue_tab') || 'ready',
   issueSearch: '',
   issueRepo: '',
   issueTags: new Set(),
   issueTagMode: 'AND',
 
-  pipelineTab: 'all',
+  pipelineTab: localStorage.getItem('pipeline_tab') || 'all',
   pipelineRepo: '',
   pipelineSearch: '',
 

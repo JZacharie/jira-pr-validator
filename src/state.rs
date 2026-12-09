@@ -1,3 +1,9 @@
+use crate::adapters::outbound::{
+    fs_reports::FsDailyReportRepository, moshi::MoshiHttpClient,
+};
+use crate::application::ports::{
+    AmarakiPort, DailyReportRepository, GitHubPort, MoshiPort,
+};
 use crate::clients::amaraki::AmarakiClient;
 use crate::clients::github::GitHubClient;
 use crate::config::Config;
@@ -14,8 +20,10 @@ use tokio::sync::RwLock;
 pub struct AppState {
     pub config: Arc<Config>,
     pub http: Client,
-    pub github: GitHubClient,
-    pub amaraki: AmarakiClient,
+    pub github: Arc<dyn GitHubPort>,
+    pub amaraki: Arc<dyn AmarakiPort>,
+    pub moshi: Arc<dyn MoshiPort>,
+    pub reports_repo: Arc<dyn DailyReportRepository>,
     pub pr_cache: EphemeralCache<(u64, Vec<PullRequestSummary>)>,
     pub issue_cache: EphemeralCache<(u64, Vec<IssueSummary>)>,
     pub pipelines_cache: EphemeralCache<Value>,
@@ -24,24 +32,31 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(config: Config) -> Result<Self, reqwest::Error> {
-        let http = reqwest::Client::builder()
+        let http = Client::builder()
             .timeout(config.http_timeout)
             .pool_idle_timeout(Duration::from_secs(60))
             .pool_max_idle_per_host(8)
             .build()?;
 
-        let github = GitHubClient::new(
+        let github: Arc<dyn GitHubPort> = Arc::new(GitHubClient::new(
             http.clone(),
             config.github_api_base.clone(),
             config.github_owner.clone(),
-        );
-        let amaraki = AmarakiClient::new(
+        ));
+        let amaraki: Arc<dyn AmarakiPort> = Arc::new(AmarakiClient::new(
             http.clone(),
             config.amaraki_url.clone(),
             config.amaraki_api_key.clone(),
             config.amaraki_auth_user.clone(),
             config.amaraki_auth_password.clone(),
-        );
+        ));
+        let moshi: Arc<dyn MoshiPort> = Arc::new(MoshiHttpClient::new(
+            http.clone(),
+            config.moshi_url.clone(),
+            config.amaraki_api_key.clone(),
+        ));
+        let reports_repo: Arc<dyn DailyReportRepository> =
+            Arc::new(FsDailyReportRepository::new(&config.data_dir));
         let ttl = config.cache_ttl;
 
         Ok(Self {
@@ -49,6 +64,8 @@ impl AppState {
             http,
             github,
             amaraki,
+            moshi,
+            reports_repo,
             pr_cache: EphemeralCache::new(ttl),
             issue_cache: EphemeralCache::new(ttl),
             pipelines_cache: EphemeralCache::new(ttl),
