@@ -31,7 +31,7 @@ pub trait GitHubPort: Send + Sync {
         owner: &'a str,
         repo: &'a str,
         number: u64,
-        comment: &'a str,
+        comment: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Value, AppError>>;
 
     fn merge_pr<'a>(

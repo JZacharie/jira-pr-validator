@@ -35,7 +35,7 @@ impl GitHubPort for GitHubClient {
         owner: &'a str,
         repo: &'a str,
         number: u64,
-        comment: &'a str,
+        comment: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Value, AppError>> {
         Box::pin(self.approve_pr(token, owner, repo, number, comment))
     }
