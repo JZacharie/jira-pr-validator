@@ -103,6 +103,23 @@ function bootstrap() {
   document.getElementById('themeToggleBtn').addEventListener('click', cycleTheme);
   document.getElementById('refreshBtn').addEventListener('click', () => refreshActiveView(true));
 
+  const ecoBtn = document.getElementById('ecoMenuBtn');
+  const ecoMenu = document.getElementById('ecoMenu');
+  const closeEco = () => {
+    ecoMenu?.classList.remove('open');
+    ecoBtn?.setAttribute('aria-expanded', 'false');
+    ecoMenu?.setAttribute('aria-hidden', 'true');
+  };
+  ecoBtn?.addEventListener('click', (evt) => {
+    evt.stopPropagation();
+    const isOpen = ecoMenu.classList.toggle('open');
+    ecoBtn.setAttribute('aria-expanded', String(isOpen));
+    ecoMenu.setAttribute('aria-hidden', String(!isOpen));
+  });
+  document.addEventListener('click', (evt) => {
+    if (!evt.target.closest('#ecoWrap')) closeEco();
+  });
+
   if (window.matchMedia) {
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
       if (state.theme === 'auto') applyTheme('auto');
@@ -111,6 +128,7 @@ function bootstrap() {
 
   document.addEventListener('keydown', (evt) => {
     if (evt.key === 'Escape') {
+      closeEco();
       closeDrawer();
       closeAllModals();
     }
