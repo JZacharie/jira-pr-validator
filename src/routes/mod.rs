@@ -8,6 +8,7 @@ pub mod moshi;
 pub mod pipelines;
 pub mod prs;
 pub mod quota;
+pub mod reports;
 
 use crate::state::AppState;
 use axum::{
@@ -36,6 +37,11 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/amaraki/plan", post(amaraki::trigger_plan))
         .route("/amaraki/feature", post(amaraki::create_feature))
+        .route("/amaraki/report", post(amaraki::trigger_report))
+        .route("/amaraki/news-replan", post(amaraki::trigger_news_replan))
+        .route("/amaraki/validate-tests", post(amaraki::trigger_validate_tests))
+        .route("/amaraki/promote", post(amaraki::trigger_promote))
+        .route("/reports/daily", get(reports::get_daily_report).post(reports::post_daily_report))
         .route("/agents/running", get(agents::running_agents))
         .route("/agents/{job_id}/stop", post(agents::stop_agent))
         .route("/agents/{job_id}/logs", get(agents::agent_logs))

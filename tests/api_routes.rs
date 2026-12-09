@@ -23,6 +23,7 @@ fn test_app() -> axum::Router {
         amaraki_auth_user: "admin".into(),
         amaraki_auth_password: String::new(),
         moshi_url: "http://moshi.moshi.svc.cluster.local:8998".into(),
+        data_dir: "/tmp/jira-pr-validator-test".into(),
         cache_ttl: Duration::from_secs(10),
         http_timeout: Duration::from_secs(5),
         log_format: LogFormat::Pretty,
@@ -82,6 +83,7 @@ async fn embedded_frontend_and_assets_are_served() {
         "/assets/js/views/agents.js",
         "/assets/js/views/pipelines.js",
         "/assets/js/views/quota.js",
+        "/assets/js/views/reports.js",
         "/api/agents/avatars/default",
     ] {
         let resp = app

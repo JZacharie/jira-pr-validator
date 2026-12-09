@@ -7,6 +7,7 @@ import { initIssuesView, loadIssues } from './views/issues.js';
 import { initPipelinesView, loadPipelines } from './views/pipelines.js';
 import { initPrsView, loadPrs } from './views/prs.js';
 import { initQuotaView, loadQuota } from './views/quota.js';
+import { initReportsView, loadReports } from './views/reports.js';
 
 function applyTheme(pref) {
   state.theme = pref;
@@ -42,6 +43,8 @@ function switchView(view) {
     loadPipelines(false);
   } else if (view === 'quota' && !state.quota) {
     loadQuota(false);
+  } else if (view === 'reports' && !state.reportData) {
+    loadReports(state.reportDate);
   } else if (view === 'feature') {
     refreshFeatureView();
   }
@@ -62,6 +65,8 @@ async function refreshActiveView(forceRefresh = true) {
       await loadPipelines(forceRefresh);
     } else if (state.view === 'quota') {
       await loadQuota(forceRefresh);
+    } else if (state.view === 'reports') {
+      await loadReports(state.reportDate);
     } else {
       await loadIssues(forceRefresh);
       refreshFeatureView();
@@ -89,6 +94,12 @@ function bootstrap() {
   initAgentsView();
   initPipelinesView();
   initQuotaView();
+  initReportsView({
+    onGoToAgents: () => {
+      loadAgents(false);
+      switchView('agents');
+    },
+  });
   initFeatureView({
     onGoToIssues: () => {
       loadIssues(true);

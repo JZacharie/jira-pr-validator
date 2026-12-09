@@ -52,6 +52,28 @@ export const api = {
   triggerPlan() {
     return request('/api/amaraki/plan', { method: 'POST', body: '{}' });
   },
+  triggerReport() {
+    return request('/api/amaraki/report', { method: 'POST', body: '{}' });
+  },
+  triggerNewsReplan() {
+    return request('/api/amaraki/news-replan', { method: 'POST', body: '{}' });
+  },
+  validateTests(repo = '', branch = 'dev') {
+    return request('/api/amaraki/validate-tests', {
+      method: 'POST',
+      body: JSON.stringify({ repo, branch }),
+    });
+  },
+  promoteDevToProd(repo, source_env = 'dev', target_env = 'prod') {
+    return request('/api/amaraki/promote', {
+      method: 'POST',
+      body: JSON.stringify({ repo, source_env, target_env }),
+    });
+  },
+  getDailyReport(date = '') {
+    const qs = date ? `?date=${encodeURIComponent(date)}` : '';
+    return request(`/api/reports/daily${qs}`);
+  },
   createFeature(payload) {
     return request('/api/amaraki/feature', {
       method: 'POST',
