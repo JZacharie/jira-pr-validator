@@ -122,16 +122,16 @@ function renderPipelines() {
         .map((p) => `<a class="lozenge lozenge-neutral" href="${esc(p.url)}" target="_blank" rel="noopener">PR #${p.number}</a>`)
         .join(' ');
       return `
-      <div class="row row-simple">
+      <div class="row pipeline-row">
+        <div class="pipeline-icon" title="${esc(meta.label)}">${meta.icon}</div>
         <div style="min-width:0;">
           <div class="row-title-line">
-            <span>${meta.icon}</span>
             <span class="repo-tag">${esc(r.repo)}</span>
             <a class="row-title" href="${esc(r.htmlUrl)}" target="_blank" rel="noopener">${esc(r.workflowName)}</a>
             <span class="lozenge ${meta.cls}">${esc(meta.label)}</span>
             ${prLinks}
           </div>
-          ${r.displayTitle ? `<div style="font-size:13px;margin:2px 0;">${esc(r.displayTitle)}</div>` : ''}
+          ${r.displayTitle ? `<div class="pipeline-subtitle">${esc(r.displayTitle)}</div>` : ''}
           <div class="row-meta">
             ${r.headBranch ? `<span>🌿 <code>${esc(r.headBranch)}</code></span>` : ''}
             ${r.headSha ? `<span><code>${esc(r.headSha)}</code></span>` : ''}
