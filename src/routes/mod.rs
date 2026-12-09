@@ -36,6 +36,7 @@ pub fn build_router(state: AppState) -> Router {
             post(issues::launch_issue),
         )
         .route("/amaraki/plan", post(amaraki::trigger_plan))
+        .route("/amaraki/delivery-loop", post(amaraki::trigger_delivery_loop))
         .route("/amaraki/feature", post(amaraki::create_feature))
         .route("/amaraki/report", post(amaraki::trigger_report))
         .route("/amaraki/news-replan", post(amaraki::trigger_news_replan))

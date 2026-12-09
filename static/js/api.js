@@ -52,6 +52,9 @@ export const api = {
   triggerPlan() {
     return request('/api/amaraki/plan', { method: 'POST', body: '{}' });
   },
+  triggerDeliveryLoop() {
+    return request('/api/amaraki/delivery-loop', { method: 'POST', body: '{}' });
+  },
   triggerReport() {
     return request('/api/amaraki/report', { method: 'POST', body: '{}' });
   },

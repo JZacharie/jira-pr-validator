@@ -29,10 +29,12 @@ export function initIssuesView() {
         <select id="issueRepoFilter"><option value="">Tous les dépôts</option></select>
         <select id="issueTagFilter"><option value="">Tag...</option></select>
         <button type="button" id="planPoBtn" class="btn btn-approve">Planifier (PO)</button>
+        <button type="button" id="deliveryLoopBtn" class="btn btn-primary">Boucle Agentique 🚀</button>
       </div>
     </div>
 
     <div id="issueTagBar" class="tag-bar"></div>
+    <div id="deliveryLoopResult" class="card hidden" style="margin-bottom: 12px; padding: 12px;"></div>
 
     <div id="issueList" class="card">
       <div class="empty-state">Chargement des issues...</div>
@@ -64,6 +66,8 @@ export function initIssuesView() {
     evt.target.value = '';
     if (val) toggleIssueTag(val);
   });
+
+  document.getElementById('deliveryLoopBtn').addEventListener('click', runDeliveryLoop);
 
   document.getElementById('planPoBtn').addEventListener('click', triggerPlan);
 
@@ -283,4 +287,76 @@ async function triggerPlan(evt) {
   } finally {
     btn.disabled = false;
   }
+}
+
+async function runDeliveryLoop(evt) {
+  const btn = evt.currentTarget;
+  const panel = document.getElementById('deliveryLoopResult');
+  btn.disabled = true;
+  if (panel) {
+    panel.classList.remove('hidden');
+    panel.innerHTML = '<div class="empty-state">Analyse des issues prêtes et validation des raisons de blocage...</div>';
+  }
+  try {
+    const data = await api.triggerDeliveryLoop();
+    renderDeliveryLoopResult(data);
+    if (data.ok && data.trigger?.job_id) {
+      showToast(`Boucle agentique lancée (job ${data.trigger.job_id})`, 'success');
+    } else if (data.triggerError) {
+      showToast(`Analyse terminée, blocage orchestrateur : ${data.triggerError}`, 'error');
+    } else {
+      showToast('Analyse de la boucle agentique terminée', 'success');
+    }
+  } catch (err) {
+    if (panel) {
+      panel.classList.remove('hidden');
+      panel.innerHTML = `<div class="empty-state">Erreur boucle agentique : ${esc(err.message)}</div>`;
+    }
+    showToast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderDeliveryLoopResult(data) {
+  const panel = document.getElementById('deliveryLoopResult');
+  if (!panel) return;
+  panel.classList.remove('hidden');
+  const candidates = data.candidates || [];
+  const quotaBadge = data.quotaAvailable
+    ? '<span class="badge badge-approved">Quota OK</span>'
+    : '<span class="badge badge-failed">Quota saturé</span>';
+  const jobInfo = data.trigger?.job_id
+    ? `<span class="badge badge-approved">Orchestrateur : ${esc(data.trigger.job_id)}</span>`
+    : data.triggerError
+      ? `<span class="badge badge-failed">Refus orchestrateur : ${esc(data.triggerError)}</span>`
+      : '';
+
+  const rows = candidates.length
+    ? candidates.map((c) => {
+        const badge = c.launchable
+          ? '<span class="badge badge-approved">Prête à lancer</span>'
+          : '<span class="badge badge-changes">Bloquée</span>';
+        const reasons = (c.blockingReasons || []).length
+          ? `<div class="pr-meta">${c.blockingReasons.map((r) => `<span class="label-chip">${esc(r)}</span>`).join(' ')}</div>`
+          : '<div class="pr-meta"><span class="label-chip">Aucun blocage détecté</span></div>';
+        return `
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:8px 0;border-top:1px solid var(--border-subtle);">
+            <div>
+              <a href="${esc(c.url)}" target="_blank" rel="noopener"><strong>${esc(c.repo)}#${c.number}</strong></a>
+              <span> — ${esc(c.title)}</span>
+              ${reasons}
+            </div>
+            <div>${badge}</div>
+          </div>`;
+      }).join('')
+    : '<div class="empty-state">Aucune issue status/ready trouvée.</div>';
+
+  panel.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+      <strong>Boucle agentique : ${data.readyCount ?? 0} prête(s) · ${data.launchableCount ?? 0} lançable(s) · ${data.blockedCount ?? 0} bloquée(s)</strong>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">${quotaBadge}${jobInfo}</div>
+    </div>
+    ${rows}
+  `;
 }
