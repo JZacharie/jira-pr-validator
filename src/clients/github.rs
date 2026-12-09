@@ -10,6 +10,8 @@ use reqwest::{Client, Method, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use std::collections::HashSet;
+use tokio::task::JoinSet;
 use urlencoding::encode;
 
 #[derive(Clone)]
@@ -371,6 +373,144 @@ impl GitHubClient {
             "state": result.get("state").cloned().unwrap_or(Value::String("closed".to_string())),
         }))
     }
+
+    pub async fn list_pipelines(
+        &self,
+        token: Option<&str>,
+        owner: &str,
+    ) -> Result<Value, AppError> {
+        let core_repos = [
+            "jo3",
+            "helmscharts",
+            "Amaraki",
+            "Kusanagi",
+            "Pylos",
+            "Mnemosyne",
+            "Iris",
+            "Moshi",
+            "leclerc-mcp",
+            "alexa-mcp",
+            "jira-pr-validator",
+        ];
+
+        let repos_url = format!(
+            "{}/users/{}/repos?type=owner&sort=pushed&per_page=25",
+            self.api_base,
+            encode(owner)
+        );
+        let pushed_repos: Vec<String> = match self
+            .request_json::<Vec<GhRepoItem>>(Method::GET, &repos_url, token, None)
+            .await
+        {
+            Ok(list) => list
+                .into_iter()
+                .filter(|r| !r.archived && !is_excluded_repo(&r.name, owner))
+                .map(|r| r.name)
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+
+        let mut seen = HashSet::new();
+        let mut target_repos = Vec::new();
+        for name in pushed_repos
+            .into_iter()
+            .take(14)
+            .chain(core_repos.iter().map(|s| (*s).to_string()))
+        {
+            if !is_excluded_repo(&name, owner) && seen.insert(name.clone()) {
+                target_repos.push(name);
+                if target_repos.len() >= 18 {
+                    break;
+                }
+            }
+        }
+
+        let mut set = JoinSet::new();
+        for repo in target_repos {
+            let client = self.clone();
+            let tok = token.map(ToString::to_string);
+            let owner_owned = owner.to_string();
+            set.spawn(async move {
+                let url = format!(
+                    "{}/repos/{}/{}/actions/runs?per_page=6",
+                    client.api_base,
+                    encode(&owner_owned),
+                    encode(&repo)
+                );
+                let resp: Result<GhWorkflowRunsResponse, _> =
+                    client.request_json(Method::GET, &url, tok.as_deref(), None).await;
+                match resp {
+                    Ok(data) => data
+                        .workflow_runs
+                        .into_iter()
+                        .map(|run| {
+                            let actor_login = run
+                                .triggering_actor
+                                .as_ref()
+                                .or(run.actor.as_ref())
+                                .map(|u| u.login.clone())
+                                .unwrap_or_default();
+                            let actor_avatar = run
+                                .triggering_actor
+                                .as_ref()
+                                .or(run.actor.as_ref())
+                                .map(|u| u.avatar_url.clone())
+                                .unwrap_or_default();
+                            let prs: Vec<Value> = run
+                                .pull_requests
+                                .into_iter()
+                                .map(|p| {
+                                    json!({
+                                        "number": p.number,
+                                        "url": format!("https://github.com/{owner_owned}/{repo}/pull/{}", p.number),
+                                    })
+                                })
+                                .collect();
+                            json!({
+                                "id": run.id,
+                                "repo": repo,
+                                "owner": owner_owned,
+                                "nameWithOwner": format!("{owner_owned}/{repo}"),
+                                "workflowName": run.name.unwrap_or_else(|| "Workflow".to_string()),
+                                "displayTitle": run.display_title.unwrap_or_default(),
+                                "status": run.status.unwrap_or_else(|| "unknown".to_string()),
+                                "conclusion": run.conclusion,
+                                "event": run.event.unwrap_or_default(),
+                                "headBranch": run.head_branch.unwrap_or_default(),
+                                "headSha": run.head_sha.unwrap_or_default().chars().take(7).collect::<String>(),
+                                "actor": actor_login,
+                                "actorAvatar": actor_avatar,
+                                "htmlUrl": run.html_url,
+                                "createdAt": run.created_at,
+                                "updatedAt": run.updated_at,
+                                "runStartedAt": run.run_started_at.or(run.created_at),
+                                "pullRequests": prs,
+                            })
+                        })
+                        .collect::<Vec<_>>(),
+                    Err(_) => Vec::new(),
+                }
+            });
+        }
+
+        let mut all_runs = Vec::new();
+        while let Some(res) = set.join_next().await {
+            if let Ok(runs) = res {
+                all_runs.extend(runs);
+            }
+        }
+        all_runs.sort_by(|a, b| {
+            let ta = a.get("updatedAt").and_then(Value::as_str).unwrap_or("");
+            let tb = b.get("updatedAt").and_then(Value::as_str).unwrap_or("");
+            tb.cmp(ta)
+        });
+
+        Ok(json!({
+            "owner": owner,
+            "total": all_runs.len(),
+            "runs": all_runs,
+        }))
+    }
 }
 
 #[derive(Deserialize)]
@@ -571,4 +711,42 @@ struct GhIssueComment {
     user: Option<GhUser>,
     body: Option<String>,
     created_at: String,
+}
+
+#[derive(Deserialize)]
+struct GhRepoItem {
+    name: String,
+    #[serde(default)]
+    archived: bool,
+}
+
+#[derive(Deserialize)]
+struct GhWorkflowRunsResponse {
+    #[serde(default)]
+    workflow_runs: Vec<GhWorkflowRun>,
+}
+
+#[derive(Deserialize)]
+struct GhWorkflowRun {
+    id: u64,
+    name: Option<String>,
+    display_title: Option<String>,
+    status: Option<String>,
+    conclusion: Option<String>,
+    event: Option<String>,
+    head_branch: Option<String>,
+    head_sha: Option<String>,
+    html_url: String,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+    run_started_at: Option<String>,
+    actor: Option<GhUser>,
+    triggering_actor: Option<GhUser>,
+    #[serde(default)]
+    pull_requests: Vec<GhWorkflowPrRef>,
+}
+
+#[derive(Deserialize)]
+struct GhWorkflowPrRef {
+    number: u64,
 }

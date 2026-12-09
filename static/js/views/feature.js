@@ -21,7 +21,10 @@ export function initFeatureView({ onGoToIssues }) {
         </p>
 
         <div class="field">
-          <label for="featureDesc">Description</label>
+          <div class="meta-inline" style="justify-content:space-between;margin-bottom:4px;">
+            <label for="featureDesc" style="margin:0;">Description</label>
+            <button type="button" id="voiceDictateBtn" class="btn btn-sm btn-voice">🎤 Dicter (Moshi)</button>
+          </div>
           <textarea id="featureDesc" placeholder="Ex : Ajouter un export PDF des rapports hebdomadaires dans Kusanagi avec notification Slack #ai..."></textarea>
         </div>
 
@@ -69,6 +72,7 @@ export function initFeatureView({ onGoToIssues }) {
 
   document.getElementById('submitFeatureBtn').addEventListener('click', submitFeature);
   document.getElementById('featureGoIssuesBtn').addEventListener('click', onGoToIssues);
+  initVoiceDictation();
   document.getElementById('featureHistoryList').addEventListener('click', (evt) => {
     const btn = evt.target.closest('[data-reuse-idx]');
     if (!btn) return;
@@ -168,4 +172,60 @@ async function submitFeature() {
     btn.disabled = false;
     btn.textContent = 'Créer & Planifier (Amaraki PO) 🚀';
   }
+}
+
+function initVoiceDictation() {
+  const btn = document.getElementById('voiceDictateBtn');
+  const textarea = document.getElementById('featureDesc');
+  if (!btn || !textarea) return;
+
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    btn.style.display = 'none';
+    return;
+  }
+
+  let recorder = null;
+  let stream = null;
+  let chunks = [];
+
+  btn.addEventListener('click', async () => {
+    if (recorder && recorder.state === 'recording') {
+      recorder.stop();
+      return;
+    }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      chunks = [];
+      recorder = new MediaRecorder(stream);
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      recorder.onstop = async () => {
+        btn.classList.remove('recording');
+        btn.disabled = true;
+        btn.textContent = '⏳ Transcription...';
+        stream.getTracks().forEach((t) => t.stop());
+        try {
+          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+          const res = await api.transcribeAudio(blob, 'fr');
+          if (res.text) {
+            textarea.value = textarea.value ? `${textarea.value.trim()} ${res.text}` : res.text;
+            showToast('Dictée transcrite', 'success');
+          } else {
+            showToast('Aucun texte détecté', 'error');
+          }
+        } catch (err) {
+          showToast(err.message, 'error');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '🎤 Dicter (Moshi)';
+        }
+      };
+      recorder.start();
+      btn.classList.add('recording');
+      btn.textContent = '⏹️ Arrêter';
+    } catch {
+      showToast("Accès au microphone refusé", 'error');
+    }
+  });
 }

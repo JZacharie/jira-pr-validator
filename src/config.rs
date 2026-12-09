@@ -14,6 +14,7 @@ pub struct Config {
     pub amaraki_api_key: Option<String>,
     pub amaraki_auth_user: String,
     pub amaraki_auth_password: String,
+    pub moshi_url: String,
     pub cache_ttl: Duration,
     pub http_timeout: Duration,
     pub log_format: LogFormat,
@@ -80,6 +81,10 @@ impl Config {
                 .unwrap_or_default()
                 .trim()
                 .to_string(),
+            moshi_url: trim_trailing_slash(&env_or(
+                "MOSHI_URL",
+                "http://moshi.moshi.svc.cluster.local:8998",
+            )),
             cache_ttl: Duration::from_secs(cache_ttl_secs),
             http_timeout: Duration::from_secs(http_timeout_secs),
             log_format,

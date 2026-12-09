@@ -1,9 +1,13 @@
+pub mod agents;
 pub mod amaraki;
 pub mod assets;
 pub mod health;
 pub mod issues;
 pub mod jira;
+pub mod moshi;
+pub mod pipelines;
 pub mod prs;
+pub mod quota;
 
 use crate::state::AppState;
 use axum::{
@@ -31,7 +35,14 @@ pub fn build_router(state: AppState) -> Router {
             post(issues::launch_issue),
         )
         .route("/amaraki/plan", post(amaraki::trigger_plan))
-        .route("/amaraki/feature", post(amaraki::create_feature));
+        .route("/amaraki/feature", post(amaraki::create_feature))
+        .route("/agents/running", get(agents::running_agents))
+        .route("/agents/{job_id}/stop", post(agents::stop_agent))
+        .route("/agents/{job_id}/logs", get(agents::agent_logs))
+        .route("/agents/avatars/{name}", get(agents::agent_avatar))
+        .route("/pipelines", get(pipelines::list_pipelines))
+        .route("/quota/antigravity", get(quota::antigravity_quota))
+        .route("/moshi/stt", post(moshi::stt));
 
     Router::new()
         .route("/healthz", get(health::healthz))

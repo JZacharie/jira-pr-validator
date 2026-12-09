@@ -1,0 +1,161 @@
+use crate::error::AppError;
+use crate::state::AppState;
+use axum::{
+    Json,
+    body::Body,
+    extract::{Path, Query, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use urlencoding::encode;
+
+const FALLBACK_AGENT_AVATAR_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Agent Amaraki"><defs><linearGradient id="agBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0052CC"/><stop offset="100%" stop-color="#4C9AFF"/></linearGradient></defs><rect width="64" height="64" rx="32" fill="url(#agBg)"/><rect x="18" y="22" width="28" height="22" rx="7" fill="#FFFFFF" fill-opacity="0.95"/><path d="M32 13v7" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/><circle cx="32" cy="12" r="3" fill="#B3D4FF"/><circle cx="26.5" cy="32" r="3" fill="#0052CC"/><circle cx="37.5" cy="32" r="3" fill="#0052CC"/><path d="M26 38.5h12" stroke="#0052CC" stroke-width="2.5" stroke-linecap="round"/></svg>"##;
+
+#[derive(Deserialize)]
+pub struct StopAgentRequest {
+    #[serde(default)]
+    pub reason: String,
+}
+
+#[derive(Deserialize)]
+pub struct LogsQuery {
+    pub tail: Option<usize>,
+}
+
+fn is_valid_id(id: &str, max_len: usize) -> bool {
+    !id.is_empty()
+        && id.len() <= max_len
+        && !id.contains("..")
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+pub async fn running_agents(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    let mut data = match state.amaraki.get_json("/api/jobs/running").await {
+        Ok(val) => val,
+        Err(AppError::Upstream { status, message, .. }) => {
+            return Ok(Json(json!({
+                "status": "degraded",
+                "count": 0,
+                "jobs": [],
+                "error": format!("Amaraki ({}): {}", status.as_u16(), message),
+            })));
+        }
+        Err(e) => {
+            return Ok(Json(json!({
+                "status": "degraded",
+                "count": 0,
+                "jobs": [],
+                "error": e.to_string(),
+            })));
+        }
+    };
+
+    // Enrich running jobs with cached issue title / url / planned tokens when available.
+    let cached_issues = state.issue_cache.get(&state.config.github_owner).await;
+    if let (Some((_, issues)), Some(jobs)) = (
+        cached_issues,
+        data.get_mut("jobs").and_then(Value::as_array_mut),
+    ) {
+        for job in jobs.iter_mut() {
+            let repo = job.get("repo").and_then(Value::as_str).unwrap_or("");
+            let issue_num = job.get("issue_number").and_then(Value::as_u64);
+            if let Some(num) = issue_num
+                && let Some(issue) = issues
+                    .iter()
+                    .find(|it| it.number == num && (repo.is_empty() || it.repo.eq_ignore_ascii_case(repo) || it.name_with_owner.eq_ignore_ascii_case(repo)))
+                && let Some(obj) = job.as_object_mut()
+            {
+                obj.entry("issue_title")
+                    .or_insert_with(|| Value::String(issue.title.clone()));
+                obj.entry("issue_url")
+                    .or_insert_with(|| Value::String(issue.url.clone()));
+                if let Some(ref plan) = issue.plan_estimate {
+                    if let Some(ref tokens) = plan.tokens {
+                        obj.entry("planned_tokens")
+                            .or_insert_with(|| Value::String(tokens.clone()));
+                    }
+                    if let Some(ref time) = plan.time {
+                        obj.entry("planned_time")
+                            .or_insert_with(|| Value::String(time.clone()));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(Json(data))
+}
+
+pub async fn stop_agent(
+    State(state): State<AppState>,
+    Path(job_id): Path<String>,
+    body: Option<Json<StopAgentRequest>>,
+) -> Result<Json<Value>, AppError> {
+    if !is_valid_id(&job_id, 128) {
+        return Err(AppError::BadRequest("Invalid job_id".to_string()));
+    }
+    let reason = body
+        .map(|b| b.0.reason.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Arrêt manuel depuis le cockpit PR Validator".to_string());
+
+    let path = format!("/api/jobs/{}/stop", encode(&job_id));
+    let data = state
+        .amaraki
+        .post_json(&path, json!({ "reason": reason }))
+        .await?;
+    Ok(Json(data))
+}
+
+pub async fn agent_logs(
+    State(state): State<AppState>,
+    Path(job_id): Path<String>,
+    Query(query): Query<LogsQuery>,
+) -> Result<Json<Value>, AppError> {
+    if !is_valid_id(&job_id, 128) {
+        return Err(AppError::BadRequest("Invalid job_id".to_string()));
+    }
+    let tail = query.tail.unwrap_or(250).clamp(1, 5000);
+    let path = format!("/api/jobs/{}/logs?tail={tail}", encode(&job_id));
+    let data = state.amaraki.get_json(&path).await?;
+    Ok(Json(data))
+}
+
+pub async fn agent_avatar(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Response {
+    if is_valid_id(&name, 100)
+        && let Some((ct, bytes)) = state.amaraki.get_avatar(&name).await
+    {
+        let mut headers = HeaderMap::new();
+        if let Ok(val) = HeaderValue::from_str(&ct) {
+            headers.insert(header::CONTENT_TYPE, val);
+        }
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=3600"),
+        );
+        return (StatusCode::OK, headers, Body::from(bytes)).into_response();
+    }
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("image/svg+xml; charset=utf-8"),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=60"),
+    );
+    (
+        StatusCode::OK,
+        headers,
+        Body::from(FALLBACK_AGENT_AVATAR_SVG),
+    )
+        .into_response()
+}

@@ -1,9 +1,30 @@
 import { closeDrawer, initDrawer } from './components/drawer.js';
 import { closeAllModals, initModals } from './components/modals.js';
 import { state } from './state.js';
+import { initAgentsView, loadAgents, startAgentsPolling } from './views/agents.js';
 import { initFeatureView, refreshFeatureView } from './views/feature.js';
 import { initIssuesView, loadIssues } from './views/issues.js';
+import { initPipelinesView, loadPipelines } from './views/pipelines.js';
 import { initPrsView, loadPrs } from './views/prs.js';
+import { initQuotaView, loadQuota } from './views/quota.js';
+
+function applyTheme(pref) {
+  state.theme = pref;
+  localStorage.setItem('theme_pref', pref);
+  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const isDark = pref === 'dark' || (pref === 'auto' && prefersDark);
+  document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+  const btn = document.getElementById('themeToggleBtn');
+  if (btn) {
+    btn.textContent = pref === 'dark' ? '🌙 Sombre' : pref === 'light' ? '☀️ Clair' : '🖥️ Auto';
+  }
+}
+
+function cycleTheme() {
+  const order = ['auto', 'dark', 'light'];
+  const next = order[(order.indexOf(state.theme) + 1) % order.length];
+  applyTheme(next);
+}
 
 function switchView(view) {
   state.view = view;
@@ -15,8 +36,13 @@ function switchView(view) {
   });
   if (view === 'issues' && !state.issues.length) {
     loadIssues(false);
-  }
-  if (view === 'feature') {
+  } else if (view === 'agents') {
+    loadAgents(false);
+  } else if (view === 'pipelines' && !state.pipelines.length) {
+    loadPipelines(false);
+  } else if (view === 'quota' && !state.quota) {
+    loadQuota(false);
+  } else if (view === 'feature') {
     refreshFeatureView();
   }
 }
@@ -30,6 +56,12 @@ async function refreshActiveView(forceRefresh = true) {
       await loadPrs(forceRefresh);
     } else if (state.view === 'issues') {
       await loadIssues(forceRefresh);
+    } else if (state.view === 'agents') {
+      await loadAgents(forceRefresh);
+    } else if (state.view === 'pipelines') {
+      await loadPipelines(forceRefresh);
+    } else if (state.view === 'quota') {
+      await loadQuota(forceRefresh);
     } else {
       await loadIssues(forceRefresh);
       refreshFeatureView();
@@ -42,16 +74,21 @@ async function refreshActiveView(forceRefresh = true) {
 
 function bootstrap() {
   document.getElementById('ownerLabel').textContent = state.settings.owner;
+  applyTheme(state.theme);
 
   initDrawer();
   initModals({
     onSettingsSaved: () => {
       loadPrs(true);
       loadIssues(true);
+      if (state.view === 'pipelines') loadPipelines(true);
     },
   });
   initPrsView();
   initIssuesView();
+  initAgentsView();
+  initPipelinesView();
+  initQuotaView();
   initFeatureView({
     onGoToIssues: () => {
       loadIssues(true);
@@ -63,7 +100,14 @@ function bootstrap() {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
   });
 
+  document.getElementById('themeToggleBtn').addEventListener('click', cycleTheme);
   document.getElementById('refreshBtn').addEventListener('click', () => refreshActiveView(true));
+
+  if (window.matchMedia) {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      if (state.theme === 'auto') applyTheme('auto');
+    });
+  }
 
   document.addEventListener('keydown', (evt) => {
     if (evt.key === 'Escape') {
@@ -74,6 +118,8 @@ function bootstrap() {
 
   loadPrs(false);
   loadIssues(false);
+  loadAgents(false);
+  startAgentsPolling();
 }
 
 bootstrap();

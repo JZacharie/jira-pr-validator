@@ -23,12 +23,23 @@
         <button type="button" class="nav-btn" data-view="issues">
           Issues <span class="badge" id="navIssueCount">0</span>
         </button>
+        <button type="button" class="nav-btn" data-view="agents">
+          <span class="pulse-dot" id="navAgentDot" style="display:none"></span>
+          Agents <span class="badge" id="navAgentCount">0</span>
+        </button>
+        <button type="button" class="nav-btn" data-view="pipelines">
+          Pipelines CI <span class="badge" id="navPipelineCount">0</span>
+        </button>
+        <button type="button" class="nav-btn" data-view="quota">
+          Quota
+        </button>
         <button type="button" class="nav-btn" data-view="feature">
           + Nouveau besoin
         </button>
       </nav>
     </div>
     <div class="topbar-right">
+      <button type="button" id="themeToggleBtn" class="btn btn-ghost" title="Changer de thème">🖥️ Auto</button>
       <button type="button" id="refreshBtn" class="btn">Actualiser</button>
       <button type="button" id="jiraModalBtn" class="btn btn-ghost">Jira</button>
       <button type="button" id="settingsModalBtn" class="btn btn-ghost">Réglages</button>
@@ -38,6 +49,9 @@
   <main class="container">
     <section id="view-prs" class="view active" aria-label="Pull Requests"></section>
     <section id="view-issues" class="view" aria-label="Issues Amaraki"></section>
+    <section id="view-agents" class="view" aria-label="Suivi des agents"></section>
+    <section id="view-pipelines" class="view" aria-label="Pipelines CI"></section>
+    <section id="view-quota" class="view" aria-label="Quota Antigravity"></section>
     <section id="view-feature" class="view" aria-label="Nouveau besoin"></section>
   </main>
 

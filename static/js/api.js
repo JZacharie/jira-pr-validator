@@ -58,4 +58,37 @@ export const api = {
       body: JSON.stringify(payload),
     });
   },
+  listRunningAgents() {
+    return request('/api/agents/running');
+  },
+  stopAgent(jobId, reason) {
+    return request(`/api/agents/${encodeURIComponent(jobId)}/stop`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+  agentLogs(jobId, tail = 250) {
+    return request(`/api/agents/${encodeURIComponent(jobId)}/logs?tail=${encodeURIComponent(tail)}`);
+  },
+  listPipelines(owner, refresh = false) {
+    const qs = new URLSearchParams({ owner });
+    if (refresh) qs.set('refresh', '1');
+    return request(`/api/pipelines?${qs}`);
+  },
+  getQuota(refresh = false) {
+    const qs = refresh ? '?refresh=1' : '';
+    return request(`/api/quota/antigravity${qs}`);
+  },
+  async transcribeAudio(blob, language = 'fr') {
+    const resp = await fetch(`/api/moshi/stt?language=${encodeURIComponent(language)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': blob.type || 'audio/webm' },
+      body: blob,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data.error || `Erreur Moshi STT (${resp.status})`);
+    }
+    return data;
+  },
 };

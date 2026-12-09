@@ -22,6 +22,7 @@ fn test_app() -> axum::Router {
         amaraki_api_key: None,
         amaraki_auth_user: "admin".into(),
         amaraki_auth_password: String::new(),
+        moshi_url: "http://moshi.moshi.svc.cluster.local:8998".into(),
         cache_ttl: Duration::from_secs(10),
         http_timeout: Duration::from_secs(5),
         log_format: LogFormat::Pretty,
@@ -73,7 +74,16 @@ async fn atlassian_connect_descriptor_is_valid() {
 async fn embedded_frontend_and_assets_are_served() {
     let app = test_app();
 
-    for uri in ["/", "/assets/css/tokens.css", "/assets/js/app.js", "/assets/js/views/prs.js"] {
+    for uri in [
+        "/",
+        "/assets/css/tokens.css",
+        "/assets/js/app.js",
+        "/assets/js/views/prs.js",
+        "/assets/js/views/agents.js",
+        "/assets/js/views/pipelines.js",
+        "/assets/js/views/quota.js",
+        "/api/agents/avatars/default",
+    ] {
         let resp = app
             .clone()
             .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())

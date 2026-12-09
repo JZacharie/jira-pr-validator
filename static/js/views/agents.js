@@ -1,0 +1,188 @@
+import { api } from '../api.js';
+import { openAgentLogsDrawer } from '../components/drawer.js';
+import { showToast } from '../components/toast.js';
+import { state } from '../state.js';
+import { esc, timeAgo } from '../utils.js';
+
+const root = () => document.getElementById('view-agents');
+let pollTimer = null;
+
+function parseTokenCount(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (!raw) return 0;
+  const s = String(raw).trim().toLowerCase().replace(/\s+/g, '');
+  const m = s.match(/^([0-9]+(?:[.,][0-9]+)?)\s*([km])?$/);
+  if (!m) return 0;
+  const n = parseFloat(m[1].replace(',', '.'));
+  if (m[2] === 'm') return Math.round(n * 1_000_000);
+  if (m[2] === 'k') return Math.round(n * 1_000);
+  return Math.round(n);
+}
+
+function fmtTokens(n) {
+  if (!n || n <= 0) return '0';
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+}
+
+function updateBadge(count) {
+  const badge = document.getElementById('navAgentCount');
+  const dot = document.getElementById('navAgentDot');
+  if (badge) badge.textContent = String(count);
+  if (dot) dot.style.display = count > 0 ? 'inline-block' : 'none';
+}
+
+export function initAgentsView() {
+  root().innerHTML = `
+    <div class="toolbar">
+      <div class="meta-inline">
+        <h2 style="margin:0;font-size:16px;">Cockpit Agents Amaraki</h2>
+        <span class="muted small" id="agentsUpdatedAt"></span>
+      </div>
+      <div class="meta-inline">
+        <button type="button" class="btn btn-sm" id="agentsRefreshBtn">Actualiser</button>
+      </div>
+    </div>
+    <div id="agentsList"></div>
+  `;
+
+  document.getElementById('agentsRefreshBtn').addEventListener('click', () => loadAgents(true));
+
+  root().addEventListener('click', async (evt) => {
+    const logsBtn = evt.target.closest('[data-agent-logs]');
+    if (logsBtn) {
+      const jobId = logsBtn.dataset.agentLogs;
+      const label = logsBtn.dataset.agentLabel || jobId;
+      openAgentLogsDrawer(jobId, label);
+      return;
+    }
+
+    const stopBtn = evt.target.closest('[data-agent-stop]');
+    if (stopBtn) {
+      const jobId = stopBtn.dataset.agentStop;
+      const reason = window.prompt(
+        `Motif d'arrêt pour le job ${jobId} :`,
+        'Arrêt manuel depuis le cockpit PR Validator',
+      );
+      if (reason === null) return;
+      stopBtn.disabled = true;
+      stopBtn.textContent = 'Arrêt...';
+      try {
+        await api.stopAgent(jobId, reason);
+        showToast(`Agent ${jobId} arrêté`, 'success');
+        await loadAgents(true);
+      } catch (err) {
+        showToast(err.message, 'error');
+        stopBtn.disabled = false;
+        stopBtn.textContent = 'Stopper';
+      }
+    }
+  });
+}
+
+export function startAgentsPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(() => {
+    loadAgents(false);
+  }, state.view === 'agents' ? 10000 : 25000);
+}
+
+export async function loadAgents(showFeedback = false) {
+  try {
+    const data = await api.listRunningAgents();
+    state.agents = Array.isArray(data.jobs) ? data.jobs : [];
+    state.agentsError = data.error || '';
+    updateBadge(state.agents.length);
+    if (state.view === 'agents' || document.getElementById('agentsList')) {
+      renderAgents();
+    }
+    const ts = document.getElementById('agentsUpdatedAt');
+    if (ts) ts.textContent = `Mis à jour ${new Date().toLocaleTimeString('fr-FR')}`;
+    if (showFeedback) showToast(`${state.agents.length} agent(s) actif(s)`, 'success');
+  } catch (err) {
+    state.agentsError = err.message;
+    if (state.view === 'agents') renderAgents();
+  }
+}
+
+function renderAgents() {
+  const list = document.getElementById('agentsList');
+  if (!list) return;
+
+  if (state.agentsError && !state.agents.length) {
+    list.innerHTML = `<div class="card empty-state">⚠️ ${esc(state.agentsError)}</div>`;
+    return;
+  }
+
+  if (!state.agents.length) {
+    list.innerHTML = `
+      <div class="card empty-state">
+        <div style="font-size:24px;margin-bottom:8px;">🤖</div>
+        <div>Aucun agent Amaraki en cours d'exécution.</div>
+        <div class="muted small" style="margin-top:4px;">Lancez une issue depuis l'onglet <strong>Issues</strong> pour suivre son exécution en direct ici.</div>
+      </div>`;
+    return;
+  }
+
+  list.innerHTML = state.agents
+    .map((job) => {
+      const jobId = job.job_id || job.id || '';
+      const agentName = job.agent_name || job.agent || 'amaraki-agent';
+      const status = job.status || 'running';
+      const repo = job.repo || '';
+      const issueNum = job.issue_number;
+      const issueTitle = job.issue_title || job.title || '';
+      const issueUrl = job.issue_url || '';
+      const startedAt = job.started_at || job.created_at;
+
+      const realTokens = Number(job.tokens_used || job.total_tokens || 0);
+      const plannedNum = parseTokenCount(job.planned_tokens);
+      const pct = plannedNum > 0 ? Math.min(100, Math.round((realTokens / plannedNum) * 100)) : 0;
+      const barCls = pct >= 90 ? 'err' : pct >= 70 ? 'warn' : 'ok';
+
+      return `
+      <div class="agent-card">
+        <img class="agent-avatar" src="/api/agents/avatars/${encodeURIComponent(agentName)}" alt="${esc(agentName)}" loading="lazy" />
+        <div style="min-width:0;">
+          <div class="row-title-line">
+            <span class="pulse-dot"></span>
+            <strong>${esc(agentName)}</strong>
+            <span class="lozenge lozenge-ok">${esc(status)}</span>
+            ${repo ? `<span class="repo-tag">${esc(repo)}</span>` : ''}
+            ${issueNum ? `<span class="item-num">#${esc(issueNum)}</span>` : ''}
+            <span class="muted small"><code>${esc(jobId)}</code></span>
+          </div>
+          ${
+            issueTitle
+              ? `<div style="margin:6px 0;font-weight:500;">${
+                  issueUrl
+                    ? `<a class="row-title" href="${esc(issueUrl)}" target="_blank" rel="noopener">${esc(issueTitle)} ↗</a>`
+                    : esc(issueTitle)
+                }</div>`
+              : ''
+          }
+          ${job.current_step ? `<div class="muted small">⚡ ${esc(job.current_step)}</div>` : ''}
+          <div class="row-meta" style="margin-top:6px;">
+            ${startedAt ? `<span>Démarré ${timeAgo(startedAt)}</span>` : ''}
+            ${job.planned_time ? `<span>⏱️ Estimé : ${esc(job.planned_time)}</span>` : ''}
+            ${
+              realTokens > 0 || plannedNum > 0
+                ? `<span>🪙 Tokens : <strong>${fmtTokens(realTokens)}</strong>${plannedNum > 0 ? ` / ${fmtTokens(plannedNum)} (${pct}%)` : ''}</span>`
+                : ''
+            }
+          </div>
+          ${
+            plannedNum > 0
+              ? `<div class="progress-track"><div class="progress-fill ${barCls}" style="width:${pct}%"></div></div>`
+              : ''
+          }
+        </div>
+        <div class="row-actions">
+          <button type="button" class="btn btn-sm" data-agent-logs="${esc(jobId)}" data-agent-label="${esc(`${agentName} (${jobId})`)}">Logs</button>
+          <button type="button" class="btn btn-sm btn-danger" data-agent-stop="${esc(jobId)}">Stopper</button>
+        </div>
+      </div>`;
+    })
+    .join('');
+}

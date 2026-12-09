@@ -73,4 +73,96 @@ impl AmarakiClient {
         out.insert("ok".to_string(), Value::Bool(true));
         Ok(Value::Object(out))
     }
+
+    pub async fn get_json(&self, path: &str) -> Result<Value, AppError> {
+        let url = format!("{}{}", self.base_url, path);
+        let resp = self
+            .http
+            .get(&url)
+            .header("Accept", "application/json")
+            .header("Authorization", &self.auth_header)
+            .send()
+            .await?;
+
+        let status = resp.status();
+        let text = resp.text().await?;
+        let parsed: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({ "raw": text }));
+
+        if !status.is_success() {
+            let message = parsed
+                .get("error")
+                .or_else(|| parsed.get("message"))
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+                .unwrap_or_else(|| format!("Amaraki API {}", status.as_u16()));
+            return Err(AppError::Upstream {
+                status,
+                message,
+                details: Some(parsed),
+            });
+        }
+
+        Ok(parsed)
+    }
+
+    pub async fn post_json(&self, path: &str, body: Value) -> Result<Value, AppError> {
+        let url = format!("{}{}", self.base_url, path);
+        let resp = self
+            .http
+            .post(&url)
+            .header("Accept", "application/json")
+            .header("Authorization", &self.auth_header)
+            .json(&body)
+            .send()
+            .await?;
+
+        let status = resp.status();
+        let text = resp.text().await?;
+        let parsed: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({ "message": text }));
+
+        if !status.is_success() {
+            let message = parsed
+                .get("error")
+                .or_else(|| parsed.get("message"))
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+                .unwrap_or_else(|| format!("Amaraki API {}", status.as_u16()));
+            return Err(AppError::Upstream {
+                status,
+                message,
+                details: Some(parsed),
+            });
+        }
+
+        Ok(parsed)
+    }
+
+    pub async fn get_avatar(&self, name: &str) -> Option<(String, Vec<u8>)> {
+        let url = format!(
+            "{}/api/agents/avatars/{}",
+            self.base_url,
+            urlencoding::encode(name)
+        );
+        let resp = self
+            .http
+            .get(&url)
+            .header("Authorization", &self.auth_header)
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let ct = resp
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("image/png")
+            .to_string();
+        let bytes = resp.bytes().await.ok()?;
+        if bytes.is_empty() {
+            return None;
+        }
+        Some((ct, bytes.to_vec()))
+    }
 }

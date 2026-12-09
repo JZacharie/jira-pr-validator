@@ -2,6 +2,11 @@ export const state = {
   view: 'prs',
   prs: [],
   issues: [],
+  agents: [],
+  agentsError: '',
+  pipelines: [],
+  quota: null,
+  theme: localStorage.getItem('theme_pref') || 'auto',
   prTab: 'all',
   prSearch: '',
   prRepo: '',
@@ -15,6 +20,10 @@ export const state = {
   issueRepo: '',
   issueTags: new Set(),
   issueTagMode: 'AND',
+
+  pipelineTab: 'all',
+  pipelineRepo: '',
+  pipelineSearch: '',
 
   settings: {
     owner: localStorage.getItem('pr_owner') || 'JZacharie',

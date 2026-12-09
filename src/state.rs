@@ -3,6 +3,8 @@ use crate::clients::github::GitHubClient;
 use crate::config::Config;
 use crate::domain::issue::IssueSummary;
 use crate::domain::pr::PullRequestSummary;
+use reqwest::Client;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -11,10 +13,13 @@ use tokio::sync::RwLock;
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
+    pub http: Client,
     pub github: GitHubClient,
     pub amaraki: AmarakiClient,
     pub pr_cache: EphemeralCache<(u64, Vec<PullRequestSummary>)>,
     pub issue_cache: EphemeralCache<(u64, Vec<IssueSummary>)>,
+    pub pipelines_cache: EphemeralCache<Value>,
+    pub quota_cache: EphemeralCache<Value>,
 }
 
 impl AppState {
@@ -31,7 +36,7 @@ impl AppState {
             config.github_owner.clone(),
         );
         let amaraki = AmarakiClient::new(
-            http,
+            http.clone(),
             config.amaraki_url.clone(),
             config.amaraki_api_key.clone(),
             config.amaraki_auth_user.clone(),
@@ -41,10 +46,13 @@ impl AppState {
 
         Ok(Self {
             config: Arc::new(config),
+            http,
             github,
             amaraki,
             pr_cache: EphemeralCache::new(ttl),
             issue_cache: EphemeralCache::new(ttl),
+            pipelines_cache: EphemeralCache::new(ttl),
+            quota_cache: EphemeralCache::new(Duration::from_secs(30)),
         })
     }
 
