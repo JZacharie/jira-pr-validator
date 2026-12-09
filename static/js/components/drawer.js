@@ -111,44 +111,6 @@ export async function openPrDrawer(owner, repo, number, { onAction }) {
   }
 }
 
-export async function openAgentLogsDrawer(jobId, label) {
-  stopLogsRefresh();
-  backdrop().classList.add('open');
-  backdrop().setAttribute('aria-hidden', 'false');
-  metaTop().innerHTML = `<span class="repo-tag">AMARAKI</span><span class="item-num">${esc(jobId)}</span>`;
-  titleEl().textContent = `Logs — ${label}`;
-  bodyEl().innerHTML = '<pre class="log-terminal" id="agentLogsPre">Chargement des logs...</pre>';
-  footerEl().innerHTML = `
-    <span class="muted small" id="agentLogsMeta">Auto-refresh 3s</span>
-    <div class="meta-inline">
-      <button type="button" class="btn btn-sm" id="agentLogsRefreshBtn">Rafraîchir</button>
-      <button type="button" class="btn btn-sm btn-primary" id="agentLogsCloseBtn">Fermer</button>
-    </div>
-  `;
-
-  const fetchLogs = async () => {
-    try {
-      const data = await api.agentLogs(jobId, 400);
-      const pre = document.getElementById('agentLogsPre');
-      if (!pre) return;
-      const lines = Array.isArray(data.lines) ? data.lines.join('\n') : (data.logs || '(Aucun log disponible)');
-      const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
-      pre.textContent = lines || '(Aucun log disponible)';
-      if (atBottom) pre.scrollTop = pre.scrollHeight;
-      const meta = document.getElementById('agentLogsMeta');
-      if (meta) meta.textContent = `Mis à jour ${new Date().toLocaleTimeString('fr-FR')} • Auto-refresh 3s`;
-    } catch (err) {
-      const pre = document.getElementById('agentLogsPre');
-      if (pre) pre.textContent = `Erreur : ${err.message}`;
-    }
-  };
-
-  document.getElementById('agentLogsRefreshBtn').addEventListener('click', fetchLogs);
-  document.getElementById('agentLogsCloseBtn').addEventListener('click', closeDrawer);
-  await fetchLogs();
-  logsRefreshTimer = setInterval(fetchLogs, 3000);
-}
-
 export async function openIssueDrawer(owner, repo, number, { onLaunch, onToggleTag }) {
   openShell(repo, number, "Chargement de l'issue...");
   try {
