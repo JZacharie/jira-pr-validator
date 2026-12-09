@@ -1,0 +1,19 @@
+{
+  "name": "Section 9 — PR & CI Cockpit",
+  "short_name": "Section 9",
+  "description": "Cockpit mobile & desktop pour PRs, Issues, Agents Amaraki, Pipelines CI et Quotas",
+  "start_url": "/#pipelines",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0d1117",
+  "theme_color": "#0052cc",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

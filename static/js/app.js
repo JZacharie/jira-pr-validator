@@ -162,6 +162,10 @@ function bootstrap() {
   loadIssues(false);
   loadAgents(false);
   startAgentsPolling();
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
 }
 
 bootstrap();

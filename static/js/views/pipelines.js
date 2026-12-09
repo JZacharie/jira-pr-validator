@@ -7,15 +7,66 @@ const root = () => document.getElementById('view-pipelines');
 
 function statusMeta(run) {
   if (run.status === 'in_progress' || run.status === 'queued' || run.status === 'waiting') {
-    return { icon: '⏳', cls: 'lozenge-warn', label: run.status };
+    return {
+      cls: 'lozenge-warn',
+      label: run.status,
+      svg: `<svg class="pipeline-status-svg spin" viewBox="0 0 24 24" fill="none" stroke="var(--amber)" stroke-width="2.5"><circle cx="12" cy="12" r="9" stroke-opacity="0.25"/><path d="M12 3a9 9 0 0 1 9 9" stroke-linecap="round"/></svg>`,
+    };
   }
   if (run.conclusion === 'success') {
-    return { icon: '✅', cls: 'lozenge-ok', label: 'success' };
+    return {
+      cls: 'lozenge-ok',
+      label: 'success',
+      svg: `<svg class="pipeline-status-svg" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="var(--green-soft)" stroke="var(--green)" stroke-width="2"/><path d="M8 12.5l2.8 2.8L16.5 9" stroke="var(--green)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    };
   }
   if (run.conclusion === 'failure' || run.conclusion === 'timed_out') {
-    return { icon: '❌', cls: 'lozenge-err', label: run.conclusion };
+    return {
+      cls: 'lozenge-err',
+      label: run.conclusion,
+      svg: `<svg class="pipeline-status-svg" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="var(--red-soft)" stroke="var(--red)" stroke-width="2"/><path d="M9 9l6 6M15 9l-6 6" stroke="var(--red)" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+    };
   }
-  return { icon: '⚪', cls: 'lozenge-neutral', label: run.conclusion || run.status || 'unknown' };
+  return {
+    cls: 'lozenge-neutral',
+    label: run.conclusion || run.status || 'unknown',
+    svg: `<svg class="pipeline-status-svg" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="var(--surface-subtle)" stroke="var(--text-muted)" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="var(--text-muted)"/></svg>`,
+  };
+}
+
+function repoLogoSvg(repo) {
+  const r = String(repo || '').toLowerCase();
+  if (r === 'jo3' || r === 'helmscharts') {
+    return `<div class="pipeline-logo" style="background:#326ce522;color:#326ce5;border-color:#326ce555;" title="Kubernetes / GitOps">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 20 7 20 17 12 22 4 17 4 7"/><circle cx="12" cy="12" r="3"/></svg>
+    </div>`;
+  }
+  if (r.includes('jira') || r.includes('validator')) {
+    return `<div class="pipeline-logo" style="background:#0052cc22;color:#4c9aff;border-color:#4c9aff55;" title="Rust / PR Cockpit">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v6M9 6h5a4 4 0 0 1 4 4v5"/></svg>
+    </div>`;
+  }
+  if (r.includes('amaraki') || r.includes('kusanagi') || r.includes('iris') || r.includes('pylos') || r.includes('mnemosyne') || r.includes('moshi')) {
+    return `<div class="pipeline-logo" style="background:#a371f722;color:#a371f7;border-color:#a371f755;" title="Section 9 AI">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4z"/></svg>
+    </div>`;
+  }
+  if (r.includes('mcp')) {
+    return `<div class="pipeline-logo" style="background:#007a5222;color:#3fb950;border-color:#3fb95055;" title="MCP Server">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v6M8 8h8l-1 7H9L8 8zM10 15v5M14 15v5"/></svg>
+    </div>`;
+  }
+  return `<div class="pipeline-logo" style="background:var(--accent-soft);color:var(--accent);border-color:var(--border);" title="GitHub Actions">
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+  </div>`;
+}
+
+function eventIcon(ev) {
+  if (ev === 'push') return '🔄';
+  if (ev === 'pull_request') return '🔀';
+  if (ev === 'schedule') return '⏰';
+  if (ev === 'workflow_dispatch') return '▶️';
+  return '⚡';
 }
 
 export function initPipelinesView() {
@@ -39,6 +90,7 @@ export function initPipelinesView() {
     const btn = evt.target.closest('[data-ptab]');
     if (!btn) return;
     state.pipelineTab = btn.dataset.ptab;
+    localStorage.setItem('pipeline_tab', state.pipelineTab);
     document.querySelectorAll('#pipelineTabs .pill-tab').forEach((b) => b.classList.toggle('active', b === btn));
     renderPipelines();
   });
@@ -123,9 +175,10 @@ function renderPipelines() {
         .join(' ');
       return `
       <div class="row pipeline-row">
-        <div class="pipeline-icon" title="${esc(meta.label)}">${meta.icon}</div>
+        <div class="pipeline-icon" title="${esc(meta.label)}">${repoLogoSvg(r.repo)}</div>
         <div style="min-width:0;">
           <div class="row-title-line">
+            ${meta.svg}
             <span class="repo-tag">${esc(r.repo)}</span>
             <a class="row-title" href="${esc(r.htmlUrl)}" target="_blank" rel="noopener">${esc(r.workflowName)}</a>
             <span class="lozenge ${meta.cls}">${esc(meta.label)}</span>
@@ -133,15 +186,15 @@ function renderPipelines() {
           </div>
           ${r.displayTitle ? `<div class="pipeline-subtitle">${esc(r.displayTitle)}</div>` : ''}
           <div class="row-meta">
-            ${r.headBranch ? `<span>🌿 <code>${esc(r.headBranch)}</code></span>` : ''}
-            ${r.headSha ? `<span><code>${esc(r.headSha)}</code></span>` : ''}
-            ${r.event ? `<span>${esc(r.event)}</span>` : ''}
-            ${r.actor ? `<span>${r.actorAvatar ? `<img class="avatar" src="${esc(r.actorAvatar)}" alt="" loading="lazy" /> ` : ''}${esc(r.actor)}</span>` : ''}
-            ${r.updatedAt ? `<span>${timeAgo(r.updatedAt)}</span>` : ''}
+            ${r.headBranch ? `<span class="pipeline-chip">🌿 <code>${esc(r.headBranch)}</code></span>` : ''}
+            ${r.headSha ? `<span class="pipeline-chip"><code>${esc(r.headSha)}</code></span>` : ''}
+            ${r.event ? `<span class="pipeline-chip">${eventIcon(r.event)} ${esc(r.event)}</span>` : ''}
+            ${r.actor ? `<span class="pipeline-chip">${r.actorAvatar ? `<img class="avatar" src="${esc(r.actorAvatar)}" alt="" loading="lazy" /> ` : ''}${esc(r.actor)}</span>` : ''}
+            ${r.updatedAt ? `<span class="muted">${timeAgo(r.updatedAt)}</span>` : ''}
           </div>
         </div>
-        <div class="row-actions">
-          <a class="btn btn-sm" href="${esc(r.htmlUrl)}" target="_blank" rel="noopener">Logs GitHub ↗</a>
+        <div class="row-actions pipeline-actions">
+          <a class="btn btn-sm pipeline-log-btn" href="${esc(r.htmlUrl)}" target="_blank" rel="noopener">Logs GitHub ↗</a>
         </div>
       </div>`;
     })

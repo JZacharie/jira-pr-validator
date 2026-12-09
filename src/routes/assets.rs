@@ -13,6 +13,18 @@ pub async fn index() -> Response {
     serve_file("index.html", "no-cache")
 }
 
+pub async fn manifest() -> Response {
+    serve_file("manifest.webmanifest", "no-cache")
+}
+
+pub async fn service_worker() -> Response {
+    serve_file("sw.js", "no-cache")
+}
+
+pub async fn icon_svg() -> Response {
+    serve_file("icon.svg", "public, max-age=86400")
+}
+
 pub async fn asset(Path(path): Path<String>) -> Response {
     let clean = path.trim_start_matches('/');
     if clean.contains("..") {
