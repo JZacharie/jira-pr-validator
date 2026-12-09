@@ -234,6 +234,14 @@ textarea {
   flex-shrink: 0;
 }
 
+.avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  object-fit: cover;
+  vertical-align: middle;
+}
+
 .repo-tag {
   background: var(--purple-soft);
   color: var(--purple);
