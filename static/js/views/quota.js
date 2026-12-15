@@ -115,6 +115,11 @@ function renderQuota() {
     return;
   }
 
+  const telemetryBannerHtml =
+    q.telemetry_available === false && q.error
+      ? `<div class="card card-padded" style="margin-bottom:14px;border-color:var(--amber);">⚠️ Télémétrie OpenObserve dégradée : ${esc(q.error)}</div>`
+      : '';
+
   const accounts = Array.isArray(q.accounts) ? q.accounts : [];
   const limits = q.limits || {};
   const total429 = accounts.reduce((acc, a) => acc + Number(a.recent_429_errors || 0), 0);
@@ -220,6 +225,7 @@ function renderQuota() {
             <div class="meta-inline" style="margin-top:4px;">
               ${statusBadge(acc.status)}
               ${role ? `<span class="lozenge lozenge-neutral">${esc(role)}</span>` : ''}
+              ${acc.google_quota ? `<span class="lozenge lozenge-ok" title="${esc(acc.google_quota.updated_at || '')}">Google</span>` : `<span class="lozenge lozenge-neutral">O2</span>`}
               ${acc.recent_429_errors ? `<span class="lozenge lozenge-err">429: ${acc.recent_429_errors}</span>` : ''}
             </div>
           </div>
@@ -248,5 +254,5 @@ function renderQuota() {
     })
     .join('');
 
-  el.innerHTML = `${kpiHtml}${fleetBarsHtml}<div class="quota-grid">${cardsHtml}</div>`;
+  el.innerHTML = `${telemetryBannerHtml}${kpiHtml}${fleetBarsHtml}<div class="quota-grid">${cardsHtml}</div>`;
 }
