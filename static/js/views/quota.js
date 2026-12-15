@@ -64,7 +64,9 @@ function statusBadge(statusRaw) {
       ? 'lozenge-err'
       : s === 'WARNING' || s === 'DEGRADED' || s === 'LOW'
         ? 'lozenge-warn'
-        : 'lozenge-ok';
+        : s === 'UNKNOWN'
+          ? 'lozenge-neutral'
+          : 'lozenge-ok';
   return `<span class="lozenge ${cls}">${esc(s)}</span>`;
 }
 
